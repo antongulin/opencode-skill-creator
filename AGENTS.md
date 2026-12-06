@@ -163,6 +163,15 @@ When the user requests a durable behavior change, record it here or in the relev
 - Release notes are authored during the release/delivery stage for the revision
   being published; keep the attribution truthful per release.
 
+### Merging and releases
+
+- Merge pull requests into `main` with a merge commit (`gh pr merge --merge`). The subject is the
+  PR's conventional title followed by `(#<number>)`; the body is a short summary of the change.
+- Every merge to `main` releases: `publish.yml` bumps the patch version when the current version
+  already exists on npm and as a GitHub release, then publishes to npm and creates the release. A
+  patch release needs no version change in the PR; set the version in the PR only for a minor or
+  major release.
+
 ## Child DOX Index
 
 The root `AGENTS.md` owns cross-cutting repository rules. No child `AGENTS.md` files exist;
