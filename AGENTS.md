@@ -165,8 +165,10 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ### Merging and releases
 
-- Merge pull requests into `main` with a merge commit (`gh pr merge --merge`). The subject is the
-  PR's conventional title followed by `(#<number>)`; the body is a short summary of the change.
+- Merge pull requests into `main` with a merge commit and an explicit message:
+  `gh pr merge <number> --merge --subject "<PR title> (#<number>)" --body "<short summary>"`.
+  The subject is the PR's conventional title followed by the PR number; without `--subject`,
+  GitHub writes "Merge pull request #<number> from <branch>".
 - A merge to `main` releases: `publish.yml` bumps the patch version when the current version
   already exists on npm and as a GitHub release, then publishes to npm and creates the release. A
   patch release needs no version change in the PR; set the version in the PR only for a minor or
