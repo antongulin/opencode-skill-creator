@@ -26,8 +26,9 @@ const ALLOWED_PROPERTIES = new Set([
 
 /**
  * Values OpenCode reads for `disable-model-invocation`, compared trimmed and
- * lowercased. OpenCode silently ignores any other value, so the skill stays on
- * the model's list.
+ * lowercased (`booleanValue` in OpenCode's
+ * `packages/core/src/config/plugin/skill-file.ts`, checked 2026-12-06).
+ * OpenCode ignores any other value.
  */
 const BOOLEAN_LIKE_VALUES = new Set([
   "true",
@@ -53,6 +54,24 @@ function isQuotedValue(value: string): boolean {
 function isBlockScalarMarker(value: string): boolean {
   // header allows indentation (1-9) and chomping (+/-) indicators in either order
   return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)
+}
+
+/**
+ * Text of a one-line YAML scalar as a YAML parser reads it, for the simple
+ * forms this validator handles: a quoted value is the text between its quotes
+ * (followed by nothing or a comment), and a plain value drops a trailing
+ * ` # comment`. Returns undefined when the quoting is not valid YAML.
+ */
+function scalarText(raw: string): string | undefined {
+  const quote = raw[0]
+  if (quote === '"' || quote === "'") {
+    const end = raw.indexOf(quote, 1)
+    if (end === -1) return undefined
+    const after = raw.slice(end + 1)
+    if (after.trim() !== "" && !/^\s+#/.test(after)) return undefined
+    return raw.slice(1, end)
+  }
+  return raw.replace(/\s+#.*$/, "")
 }
 
 /**
@@ -87,6 +106,7 @@ export function validateSkill(skillPath: string): ValidationResult {
 
   // Parse frontmatter into key-value pairs (simple line-based parsing)
   const frontmatter: Record<string, string> = {}
+  const rawValues: Record<string, string> = {}
   let currentKey = ""
   let currentValue = ""
   let inMultiline = false
@@ -107,6 +127,7 @@ export function validateSkill(skillPath: string): ValidationResult {
     if (kvMatch) {
       currentKey = kvMatch[1]
       const value = kvMatch[2].trim()
+      rawValues[currentKey] = value
 
       if (
         value &&
@@ -215,18 +236,20 @@ export function validateSkill(skillPath: string): ValidationResult {
     }
   }
 
-  // Validate disable-model-invocation (optional). A trailing YAML comment is
-  // ignored, as OpenCode's YAML parser drops it.
-  const disableModelInvocation = frontmatter["disable-model-invocation"]
-  if (disableModelInvocation !== undefined) {
-    const normalized = disableModelInvocation
-      .replace(/\s+#.*$/, "")
-      .trim()
-      .toLowerCase()
-    if (!BOOLEAN_LIKE_VALUES.has(normalized)) {
+  // Validate disable-model-invocation (optional) from its raw text, so quotes
+  // and a trailing comment are read the way OpenCode's YAML parser reads them.
+  const rawDisableModelInvocation = rawValues["disable-model-invocation"]
+  if (rawDisableModelInvocation !== undefined) {
+    const text = isBlockScalarMarker(rawDisableModelInvocation)
+      ? frontmatter["disable-model-invocation"]
+      : scalarText(rawDisableModelInvocation)
+    if (
+      text === undefined ||
+      !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())
+    ) {
       return {
         valid: false,
-        message: `Invalid value for 'disable-model-invocation': '${disableModelInvocation}'. OpenCode reads true/false, yes/no, on/off and 1/0 and ignores anything else, so the skill would stay on the model's list.`,
+        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
       }
     }
   }

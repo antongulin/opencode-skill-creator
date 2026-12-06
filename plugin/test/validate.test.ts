@@ -278,6 +278,8 @@ test("disable-model-invocation accepts the values OpenCode reads", () => {
     `"true"`,
     `'false'`,
     "true # hide from the model",
+    `"true" # hide from the model`,
+    `'off' # keep it listed`,
   ]
   for (const value of values) {
     withSkill(
@@ -295,7 +297,17 @@ disable-model-invocation: ${value}`,
 })
 
 test("disable-model-invocation rejects values OpenCode ignores", () => {
-  for (const value of ["ture", "maybe", "2", `""`, ""]) {
+  const values = [
+    "ture",
+    "maybe",
+    "2",
+    `""`,
+    "",
+    `"true # hide"`,
+    `"true`,
+    `"true" extra`,
+  ]
+  for (const value of values) {
     withSkill(
       `name: pdf-reader
 description: Use for PDF files, reading and extracting.
@@ -313,4 +325,19 @@ disable-model-invocation: ${value}`,
       },
     )
   }
+})
+
+test("disable-model-invocation error names the value and the accepted spellings", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ture`,
+    (skillPath) => {
+      expect(validateSkill(skillPath)).toEqual({
+        valid: false,
+        message:
+          "Invalid value for 'disable-model-invocation': ture. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.",
+      })
+    },
+  )
 })
