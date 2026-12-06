@@ -79,6 +79,7 @@ Based on the user interview, fill in these components:
 - **name**: Skill identifier (kebab-case, 1–64 chars, regex `^[a-z0-9]+(-[a-z0-9]+)*$`)
 - **description**: When to trigger, what it does. This is the primary triggering mechanism — include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently OpenCode has a tendency to "undertrigger" skills — to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal data.", you might write "How to build a simple fast dashboard to display internal data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
 - **compatibility**: Required tools, dependencies (optional, rarely needed)
+- **disable-model-invocation**: Set to `true` to keep the skill off the model's list of available skills; it can still be loaded explicitly by its ID. Same effect as `metadata.opencode/autoinvoke: false`, which wins when both are set ([OpenCode skills docs](https://opencode.ai/docs/skills/), checked 2026-12-06). Optional; use it for skills that should run only on request.
 - **the rest of the skill :)**
 
 ### Skill Writing Guide

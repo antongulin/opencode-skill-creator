@@ -21,6 +21,7 @@ const ALLOWED_PROPERTIES = new Set([
   "allowed-tools",
   "metadata",
   "compatibility",
+  "disable-model-invocation",
 ])
 
 // Intentionally simple first/last-char check — this validator is a lint

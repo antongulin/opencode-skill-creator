@@ -15,7 +15,8 @@ var ALLOWED_PROPERTIES = new Set([
   "license",
   "allowed-tools",
   "metadata",
-  "compatibility"
+  "compatibility",
+  "disable-model-invocation"
 ]);
 function isQuotedValue(value) {
   return value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"));

@@ -231,3 +231,34 @@ description: Use for PDF files: reading, extracting.`,
     },
   )
 })
+
+test("disable-model-invocation is an allowed frontmatter key", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: true`,
+    (skillPath) => {
+      expect(validateSkill(skillPath)).toEqual({
+        valid: true,
+        message: "Skill is valid!",
+      })
+    },
+  )
+})
+
+test("unknown frontmatter key still fails with the unexpected-key message", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+descripton: misspelled key`,
+    (skillPath) => {
+      const result = validateSkill(skillPath)
+
+      expect(result.valid).toBe(false)
+      expect(result.message).toContain(
+        "Unexpected key(s) in SKILL.md frontmatter: descripton.",
+      )
+      expect(result.message).toContain("disable-model-invocation")
+    },
+  )
+})
