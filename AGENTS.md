@@ -167,10 +167,14 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - Merge pull requests into `main` with a merge commit (`gh pr merge --merge`). The subject is the
   PR's conventional title followed by `(#<number>)`; the body is a short summary of the change.
-- Every merge to `main` releases: `publish.yml` bumps the patch version when the current version
+- A merge to `main` releases: `publish.yml` bumps the patch version when the current version
   already exists on npm and as a GitHub release, then publishes to npm and creates the release. A
   patch release needs no version change in the PR; set the version in the PR only for a minor or
   major release.
+- A merge that should not release (a change that ships nothing in the npm package, such as
+  repository docs) adds `[skip ci]` to the merge commit subject. GitHub then starts no push
+  workflows for it, so neither `publish.yml` nor `ci.yml` runs; the change ships with the next
+  release. The release job's own version-bump commit uses `[skip ci]` the same way.
 
 ## Child DOX Index
 
