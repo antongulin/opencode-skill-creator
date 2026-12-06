@@ -15,13 +15,37 @@ var ALLOWED_PROPERTIES = new Set([
   "license",
   "allowed-tools",
   "metadata",
-  "compatibility"
+  "compatibility",
+  "disable-model-invocation"
+]);
+var BOOLEAN_LIKE_VALUES = new Set([
+  "true",
+  "yes",
+  "on",
+  "1",
+  "false",
+  "no",
+  "off",
+  "0"
 ]);
 function isQuotedValue(value) {
   return value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"));
 }
 function isBlockScalarMarker(value) {
   return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value);
+}
+function scalarText(raw) {
+  const quote = raw[0];
+  if (quote === '"' || quote === "'") {
+    const end = raw.indexOf(quote, 1);
+    if (end === -1)
+      return;
+    const after = raw.slice(end + 1);
+    if (after.trim() !== "" && !/^\s+#/.test(after))
+      return;
+    return raw.slice(1, end);
+  }
+  return raw.replace(/\s+#.*$/, "");
 }
 function validateSkill(skillPath) {
   const skillMdPath = join(skillPath, "SKILL.md");
@@ -39,6 +63,7 @@ function validateSkill(skillPath) {
   }
   const frontmatterText = match[1];
   const frontmatter = {};
+  const rawValues = {};
   let currentKey = "";
   let currentValue = "";
   let inMultiline = false;
@@ -58,6 +83,7 @@ function validateSkill(skillPath) {
     if (kvMatch) {
       currentKey = kvMatch[1];
       const value = kvMatch[2].trim();
+      rawValues[currentKey] = value;
       if (value && !isQuotedValue(value) && !isBlockScalarMarker(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
         return {
           valid: false,
@@ -136,6 +162,16 @@ function validateSkill(skillPath) {
       return {
         valid: false,
         message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`
+      };
+    }
+  }
+  const rawDisableModelInvocation = rawValues["disable-model-invocation"];
+  if (rawDisableModelInvocation !== undefined) {
+    const text = isBlockScalarMarker(rawDisableModelInvocation) ? frontmatter["disable-model-invocation"] : scalarText(rawDisableModelInvocation);
+    if (text === undefined || !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())) {
+      return {
+        valid: false,
+        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
       };
     }
   }

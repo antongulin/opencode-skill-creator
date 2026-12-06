@@ -231,3 +231,113 @@ description: Use for PDF files: reading, extracting.`,
     },
   )
 })
+
+test("disable-model-invocation is an allowed frontmatter key", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: true`,
+    (skillPath) => {
+      expect(validateSkill(skillPath)).toEqual({
+        valid: true,
+        message: "Skill is valid!",
+      })
+    },
+  )
+})
+
+test("unknown frontmatter key still fails with the unexpected-key message", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+descripton: misspelled key`,
+    (skillPath) => {
+      const result = validateSkill(skillPath)
+
+      expect(result.valid).toBe(false)
+      expect(result.message).toContain(
+        "Unexpected key(s) in SKILL.md frontmatter: descripton.",
+      )
+      expect(result.message).toContain("disable-model-invocation")
+    },
+  )
+})
+
+test("disable-model-invocation accepts the values OpenCode reads", () => {
+  const values = [
+    "true",
+    "false",
+    "True",
+    "FALSE",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "1",
+    "0",
+    `"true"`,
+    `'false'`,
+    "true # hide from the model",
+    `"true" # hide from the model`,
+    `'off' # keep it listed`,
+  ]
+  for (const value of values) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`,
+      (skillPath) => {
+        expect({ value, result: validateSkill(skillPath) }).toEqual({
+          value,
+          result: { valid: true, message: "Skill is valid!" },
+        })
+      },
+    )
+  }
+})
+
+test("disable-model-invocation rejects values OpenCode ignores", () => {
+  const values = [
+    "ture",
+    "maybe",
+    "2",
+    `""`,
+    "",
+    `"true # hide"`,
+    `"true`,
+    `"true" extra`,
+  ]
+  for (const value of values) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`,
+      (skillPath) => {
+        const result = validateSkill(skillPath)
+
+        expect({
+          value,
+          valid: result.valid,
+          named: result.message.includes(
+            "Invalid value for 'disable-model-invocation'",
+          ),
+        }).toEqual({ value, valid: false, named: true })
+      },
+    )
+  }
+})
+
+test("disable-model-invocation error names the value and the accepted spellings", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ture`,
+    (skillPath) => {
+      expect(validateSkill(skillPath)).toEqual({
+        valid: false,
+        message:
+          "Invalid value for 'disable-model-invocation': ture. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.",
+      })
+    },
+  )
+})
