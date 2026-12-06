@@ -24,6 +24,22 @@ const ALLOWED_PROPERTIES = new Set([
   "disable-model-invocation",
 ])
 
+/**
+ * Values OpenCode reads for `disable-model-invocation`, compared trimmed and
+ * lowercased. OpenCode silently ignores any other value, so the skill stays on
+ * the model's list.
+ */
+const BOOLEAN_LIKE_VALUES = new Set([
+  "true",
+  "yes",
+  "on",
+  "1",
+  "false",
+  "no",
+  "off",
+  "0",
+])
+
 // Intentionally simple first/last-char check — this validator is a lint
 // heuristic for common frontmatter mistakes, not a full YAML parser.
 function isQuotedValue(value: string): boolean {
@@ -195,6 +211,22 @@ export function validateSkill(skillPath: string): ValidationResult {
       return {
         valid: false,
         message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`,
+      }
+    }
+  }
+
+  // Validate disable-model-invocation (optional). A trailing YAML comment is
+  // ignored, as OpenCode's YAML parser drops it.
+  const disableModelInvocation = frontmatter["disable-model-invocation"]
+  if (disableModelInvocation !== undefined) {
+    const normalized = disableModelInvocation
+      .replace(/\s+#.*$/, "")
+      .trim()
+      .toLowerCase()
+    if (!BOOLEAN_LIKE_VALUES.has(normalized)) {
+      return {
+        valid: false,
+        message: `Invalid value for 'disable-model-invocation': '${disableModelInvocation}'. OpenCode reads true/false, yes/no, on/off and 1/0 and ignores anything else, so the skill would stay on the model's list.`,
       }
     }
   }

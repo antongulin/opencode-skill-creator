@@ -18,6 +18,16 @@ var ALLOWED_PROPERTIES = new Set([
   "compatibility",
   "disable-model-invocation"
 ]);
+var BOOLEAN_LIKE_VALUES = new Set([
+  "true",
+  "yes",
+  "on",
+  "1",
+  "false",
+  "no",
+  "off",
+  "0"
+]);
 function isQuotedValue(value) {
   return value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"));
 }
@@ -137,6 +147,16 @@ function validateSkill(skillPath) {
       return {
         valid: false,
         message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`
+      };
+    }
+  }
+  const disableModelInvocation = frontmatter["disable-model-invocation"];
+  if (disableModelInvocation !== undefined) {
+    const normalized = disableModelInvocation.replace(/\s+#.*$/, "").trim().toLowerCase();
+    if (!BOOLEAN_LIKE_VALUES.has(normalized)) {
+      return {
+        valid: false,
+        message: `Invalid value for 'disable-model-invocation': '${disableModelInvocation}'. OpenCode reads true/false, yes/no, on/off and 1/0 and ignores anything else, so the skill would stay on the model's list.`
       };
     }
   }

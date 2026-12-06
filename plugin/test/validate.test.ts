@@ -262,3 +262,55 @@ descripton: misspelled key`,
     },
   )
 })
+
+test("disable-model-invocation accepts the values OpenCode reads", () => {
+  const values = [
+    "true",
+    "false",
+    "True",
+    "FALSE",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "1",
+    "0",
+    `"true"`,
+    `'false'`,
+    "true # hide from the model",
+  ]
+  for (const value of values) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`,
+      (skillPath) => {
+        expect({ value, result: validateSkill(skillPath) }).toEqual({
+          value,
+          result: { valid: true, message: "Skill is valid!" },
+        })
+      },
+    )
+  }
+})
+
+test("disable-model-invocation rejects values OpenCode ignores", () => {
+  for (const value of ["ture", "maybe", "2", `""`, ""]) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`,
+      (skillPath) => {
+        const result = validateSkill(skillPath)
+
+        expect({
+          value,
+          valid: result.valid,
+          named: result.message.includes(
+            "Invalid value for 'disable-model-invocation'",
+          ),
+        }).toEqual({ value, valid: false, named: true })
+      },
+    )
+  }
+})
