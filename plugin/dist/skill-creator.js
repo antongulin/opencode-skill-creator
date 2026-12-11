@@ -9,6 +9,7 @@ import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as rea
 // lib/validate.ts
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
+import { parse } from "yaml";
 var ALLOWED_PROPERTIES = new Set([
   "name",
   "description",
@@ -46,6 +47,33 @@ function scalarText(raw) {
     return raw.slice(1, end);
   }
   return raw.replace(/\s+#.*$/, "");
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function validateMetadataAutoinvoke(frontmatterText) {
+  let frontmatter;
+  try {
+    frontmatter = parse(frontmatterText, {
+      version: "1.1",
+      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
+      logLevel: "silent"
+    });
+  } catch {
+    return;
+  }
+  const key = "opencode/autoinvoke";
+  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata))
+    return;
+  if (!Object.hasOwn(frontmatter.metadata, key))
+    return;
+  const value = frontmatter.metadata[key];
+  if (typeof value === "boolean" || value === 0 || value === 1 || typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
+    return;
+  return {
+    valid: false,
+    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0)."
+  };
 }
 function validateSkill(skillPath) {
   const skillMdPath = join(skillPath, "SKILL.md");
@@ -175,7 +203,7 @@ function validateSkill(skillPath) {
       };
     }
   }
-  return { valid: true, message: "Skill is valid!" };
+  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" };
 }
 
 // lib/utils.ts
@@ -319,7 +347,7 @@ import {
   symlinkSync,
   writeFileSync
 } from "fs";
-import { dirname, isAbsolute, join as join3, parse as parse3, relative, resolve, sep } from "path";
+import { dirname, isAbsolute, join as join3, parse as parse4, relative, resolve, sep } from "path";
 import { randomBytes } from "crypto";
 import { tmpdir as osTmpdir } from "os";
 
@@ -779,7 +807,7 @@ var ParseOptions;
     allowTrailingComma: false
   };
 })(ParseOptions || (ParseOptions = {}));
-function parse(text, errors = [], options = ParseOptions.DEFAULT) {
+function parse2(text, errors = [], options = ParseOptions.DEFAULT) {
   let currentProperty = null;
   let currentParent = [];
   const previousParents = [];
@@ -1106,7 +1134,7 @@ var SyntaxKind;
   SyntaxKind[SyntaxKind["Unknown"] = 16] = "Unknown";
   SyntaxKind[SyntaxKind["EOF"] = 17] = "EOF";
 })(SyntaxKind || (SyntaxKind = {}));
-var parse2 = parse;
+var parse3 = parse2;
 var ParseErrorCode;
 (function(ParseErrorCode) {
   ParseErrorCode[ParseErrorCode["InvalidSymbol"] = 1] = "InvalidSymbol";
@@ -1344,7 +1372,7 @@ function createV2SkillEnumerator(ctx) {
 }
 function findProjectRoot(cwd) {
   let current = cwd ?? process.cwd();
-  const { root } = parse3(current);
+  const { root } = parse4(current);
   while (true) {
     if (existsSync2(join3(current, ".opencode")))
       return current;
@@ -1405,7 +1433,7 @@ function isAncestorOfExcludedSkill(excludedSkillPath, absolute) {
 }
 function collectRelativeConfigRefs(projectRoot, configFileName) {
   const text = readFileSync3(join3(projectRoot, configFileName), "utf-8");
-  const data = parse2(text);
+  const data = parse3(text);
   if (!data || typeof data !== "object")
     return [];
   const referenced = [];

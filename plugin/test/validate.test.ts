@@ -232,6 +232,65 @@ description: Use for PDF files: reading, extracting.`,
   )
 })
 
+test("metadata.opencode/autoinvoke accepts OpenCode boolean spellings", () => {
+  const values = [
+    "true", "yes", "on", "1", "false", "no", "off", "0",
+    "1.0", "+1", "01", "0_1", "0x1", "1e0", "0.0", "-0", "00",
+    `" OFF " # request only`,
+    "|2- # request only\n    false",
+    "\n    # request only\n    false",
+  ]
+  for (const value of values) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+metadata:
+  opencode/autoinvoke: ${value}`,
+      (skillPath) => {
+        expect({ value, valid: validateSkill(skillPath).valid }).toEqual({ value, valid: true })
+      },
+    )
+  }
+})
+
+test("metadata.opencode/autoinvoke rejects values OpenCode ignores", () => {
+  const entries = [
+    "opencode/autoinvoke: maybe",
+    "opencode/autoinvoke: y",
+    '"opencode/autoinvoke": 2',
+    'opencode/autoinvoke: "1.0"',
+    "opencode/autoinvoke:",
+    "opencode/autoinvoke: |\n    maybe",
+    "opencode/autoinvoke: false\n    probably",
+  ]
+  for (const entry of entries) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+metadata:
+  author: example
+  ${entry}`,
+      (skillPath) => {
+        const result = validateSkill(skillPath)
+        expect({ entry, valid: result.valid }).toEqual({ entry, valid: false })
+        expect(result.message).toContain("metadata.opencode/autoinvoke")
+      },
+    )
+  }
+})
+
+test("metadata.opencode/autoinvoke validation is scoped to the direct metadata entry", () => {
+  withSkill(
+    `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+metadata:
+  opencode/autoinvoke: false
+  custom:
+    opencode/autoinvoke: maybe`,
+    (skillPath) => expect(validateSkill(skillPath).valid).toBe(true),
+  )
+})
+
 test("disable-model-invocation is an allowed frontmatter key", () => {
   withSkill(
     `name: pdf-reader
