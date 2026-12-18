@@ -1246,6 +1246,7 @@ function buildOpenCodeRunCommand(query, opts) {
   const cmd = [
     "opencode",
     "run",
+    "--archived",
     "--format",
     "json",
     "--agent",
@@ -1882,7 +1883,7 @@ async function callOpenCode(prompt, model, timeout = 300, opts = {}) {
   try {
     if (opts.signal?.aborted)
       throw abortError();
-    const cmd = ["opencode", "run", "--format", "json"];
+    const cmd = ["opencode", "run", "--archived", "--format", "json"];
     if (model)
       cmd.push("--model", model);
     cmd.push("--file", tmpPath, "--", "Process the attached file and follow its instructions.");

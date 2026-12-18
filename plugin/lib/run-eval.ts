@@ -101,6 +101,7 @@ export function buildOpenCodeRunCommand(
   const cmd = [
     "opencode",
     "run",
+    "--archived",
     "--format",
     "json",
     "--agent",

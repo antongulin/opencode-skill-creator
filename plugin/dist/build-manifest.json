@@ -1,6 +1,6 @@
 {
   "entrypoint": "skill-creator.ts",
   "runtimeEntrypoint": "runtime-entry.ts",
-  "sourceHash": "a582ee1e4b6744397e55a2cf77db73e261c746ff291d300206a65c8e527051e7",
-  "builtAt": "2026-12-06T08:44:14.398Z"
+  "sourceHash": "46788649da07793216ce1f5f73538ac6dd4b9cf726d01440004a877870cf2f34",
+  "builtAt": "2026-12-18T13:22:26.811Z"
 }
