@@ -120,6 +120,7 @@ test("buildOpenCodeRunCommand uses the build agent by default", () => {
   expect(buildOpenCodeRunCommand("Create a skill", {})).toEqual([
     "opencode",
     "run",
+    "--archived",
     "--format",
     "json",
     "--agent",
@@ -137,6 +138,7 @@ test("buildOpenCodeRunCommand accepts a custom agent and model", () => {
   ).toEqual([
     "opencode",
     "run",
+    "--archived",
     "--format",
     "json",
     "--agent",
@@ -1265,6 +1267,7 @@ test("runEval passes agent/model flags and isolates the child PWD to the eval ro
     const argv = JSON.parse(readFileSync(argvFile, "utf-8"))
     expect(argv).toEqual([
       "run",
+      "--archived",
       "--format",
       "json",
       "--agent",

@@ -40,7 +40,7 @@ async function callOpenCode(
 
   try {
     if (opts.signal?.aborted) throw abortError()
-    const cmd = ["opencode", "run", "--format", "json"]
+    const cmd = ["opencode", "run", "--archived", "--format", "json"]
     if (model) cmd.push("--model", model)
     // Use `--` to terminate option parsing so the trailing prompt is treated
     // as a positional message instead of another --file value.
