@@ -568,6 +568,22 @@ test("frontmatter that OpenCode cannot load fails, with the field and line", () 
   }
 })
 
+test("a leading tag passes only where OpenCode turns the value into text", () => {
+  for (const [entries, message] of [
+    ["description: [PDF] Use for PDF files, see #12", "Skill is valid!"],
+    ["description: [Issue#12] Use for PDF files", "Skill is valid!"],
+    ["description: [Issue #12] Use for PDF files", "value for 'description' on line 3: not valid YAML"],
+    ["description: [PDF} Use for PDF files", "value for 'description' on line 3: not valid YAML"],
+    ["description: [PDF] Use for PDF files\nlicense: [MIT #2] text", "value for 'license' on line 4: not valid YAML"],
+    ["description: ['PDF''s] files']\nlicense: [MIT] text", "Invalid value for 'description': the runtime needs text"],
+    ["description: Use for PDF files\nallowed-tools: [Read,\nWrite]\nlicense: [MIT] text", "Skill is valid!"],
+  ]) {
+    withSkill(`name: pdf-reader\n${entries}`, (skillPath) =>
+      expect(validateSkill(skillPath).message).toContain(message),
+    )
+  }
+})
+
 test("a name or description that OpenCode does not read as text fails", () => {
   for (const [frontmatter, key] of [
     ["name: pdf-reader\ndescription: [TODO: Complete explanation of what the skill does.]", "description"],

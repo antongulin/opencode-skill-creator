@@ -27,7 +27,7 @@ export function parseSkillMd(skillPath: string): SkillMeta {
     throw new Error("SKILL.md missing frontmatter (no opening ---)")
   }
 
-  const endIdx = lines.findIndex((line, index) => index > 0 && line.trim() === "---")
+  const endIdx = lines.findIndex((line, index) => index > 0 && line.startsWith("---"))
   if (endIdx === -1) {
     throw new Error("SKILL.md missing frontmatter (no closing ---)")
   }

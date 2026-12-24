@@ -52,30 +52,55 @@ function splitEntries(frontmatterText: string): FrontmatterEntry[] {
   })
 }
 
-/** Whether text follows a leading `[...]` or `{...}`, as in `[Tag] text`. */
-function hasTextAfterBrackets(value: string): boolean {
-  let depth = 0
-  let quote = ""
-  for (let i = 0; i < value.length; i++) {
-    const char = value[i]
-    if (quote) {
-      if (char === "\\" && quote === '"') i++
-      else if (char === quote) quote = ""
-    } else if (/["']/.test(char) && /[\s[{,:]/.test(value[i - 1])) quote = char
-    else if (/[[{]/.test(char)) depth++
-    else if (/[\]}]/.test(char) && --depth === 0) return /^\s*[^\s#]/.test(value.slice(i + 1))
-  }
-  return false
+/** Brackets that a line leaves open, as the closing ones still expected, and the quote it is in. */
+interface OpenFlow {
+  closers: string[]
+  quote: string
 }
 
-/** Turn a value into block text where OpenCode does. */
-function repair({ key, value, text }: FrontmatterEntry): string {
-  const [firstLine, ...rest] = text.split("\n")
-  const repairable =
-    /^\w+\s*:/.test(text) &&
-    !/^["']/.test(value) &&
-    (/^[[{]/.test(value) ? hasTextAfterBrackets(value) : value.includes(":") && !load(firstLine).data)
-  return repairable ? [`${key}: |-`, `  ${value}`, ...rest].join("\n") : text
+/** Read a line of a `[...]` or `{...}` value: what it leaves open, or whether text follows the end. */
+function scanFlow(line: string, { closers, quote }: OpenFlow): OpenFlow | "closed" | "text after" {
+  const open = [...closers]
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]
+    const before = line[i - 1] ?? " "
+    if (quote) {
+      const escaped = quote === '"' ? char === "\\" : char === "'" && line[i + 1] === "'"
+      if (escaped) i++
+      else if (char === quote) quote = ""
+    } else if (/["']/.test(char) && /[\s[{,:]/.test(before)) quote = char
+    else if (char === "#" && /\s/.test(before)) break
+    else if (char === "[") open.push("]")
+    else if (char === "{") open.push("}")
+    else if (char === "]" || char === "}") {
+      if (open.pop() !== char) return "closed"
+      if (!open.length) return /^\s*[^\s#]/.test(line.slice(i + 1)) ? "text after" : "closed"
+    }
+  }
+  return { closers: open, quote }
+}
+
+/** Turn values into block text, line by line, by the rules of OpenCode's `sanitize`. */
+function repair(text: string): string {
+  let flow: OpenFlow | undefined
+  const scan = (line: string, from: OpenFlow) => {
+    const result = scanFlow(line, from)
+    flow = typeof result === "object" ? result : undefined
+    return result
+  }
+  const repairLine = (line: string): string => {
+    if (flow) {
+      scan(line, flow)
+      return line
+    }
+    const [, key, rest = ""] = line.match(/^([A-Za-z_]\w*)\s*:\s*(.*)$/) ?? []
+    const value = rest.trim()
+    const repairable = /^[[{]/.test(value)
+      ? scan(value, { closers: [], quote: "" }) === "text after"
+      : value.includes(":") && !/^["']/.test(value) && !load(line).data
+    return repairable ? `${key}: |-\n  ${value}` : line
+  }
+  return text.split("\n").map(repairLine).join("\n")
 }
 
 /** Read frontmatter text (without the `---` lines, with LF line ends). */
@@ -85,13 +110,13 @@ export function readFrontmatter(frontmatterText: string): Frontmatter {
   if (whole.data) return { data: whole.data, entries, broken: [] }
 
   const broken = entries.filter((entry) => !load(entry.text).data)
-  const repaired = load(entries.map(repair).join("\n"))
+  const repaired = load(repair(frontmatterText))
   if (repaired.data) return { data: repaired.data, entries, broken }
 
   const data: Record<string, unknown> = {}
   let error: Frontmatter["error"]
   for (const entry of entries) {
-    const own = load(repair(entry))
+    const own = load(repair(entry.text))
     if (!own.data) error ??= { reason: own.reason, entry }
     Object.assign(data, own.data ?? { [entry.key]: entry.value.replace(/^['"]|['"]$/g, "") })
   }

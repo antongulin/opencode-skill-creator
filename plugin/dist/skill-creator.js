@@ -34,31 +34,55 @@ function splitEntries(frontmatterText) {
     return entry;
   });
 }
-function hasTextAfterBrackets(value) {
-  let depth = 0;
-  let quote = "";
-  for (let i = 0;i < value.length; i++) {
-    const char = value[i];
+function scanFlow(line, { closers, quote }) {
+  const open = [...closers];
+  for (let i = 0;i < line.length; i++) {
+    const char = line[i];
+    const before = line[i - 1] ?? " ";
     if (quote) {
-      if (char === "\\" && quote === '"')
+      const escaped = quote === '"' ? char === "\\" : char === "'" && line[i + 1] === "'";
+      if (escaped)
         i++;
       else if (char === quote)
         quote = "";
-    } else if (/["']/.test(char) && /[\s[{,:]/.test(value[i - 1]))
+    } else if (/["']/.test(char) && /[\s[{,:]/.test(before))
       quote = char;
-    else if (/[[{]/.test(char))
-      depth++;
-    else if (/[\]}]/.test(char) && --depth === 0)
-      return /^\s*[^\s#]/.test(value.slice(i + 1));
+    else if (char === "#" && /\s/.test(before))
+      break;
+    else if (char === "[")
+      open.push("]");
+    else if (char === "{")
+      open.push("}");
+    else if (char === "]" || char === "}") {
+      if (open.pop() !== char)
+        return "closed";
+      if (!open.length)
+        return /^\s*[^\s#]/.test(line.slice(i + 1)) ? "text after" : "closed";
+    }
   }
-  return false;
+  return { closers: open, quote };
 }
-function repair({ key, value, text }) {
-  const [firstLine, ...rest] = text.split(`
+function repair(text) {
+  let flow;
+  const scan = (line, from) => {
+    const result = scanFlow(line, from);
+    flow = typeof result === "object" ? result : undefined;
+    return result;
+  };
+  const repairLine = (line) => {
+    if (flow) {
+      scan(line, flow);
+      return line;
+    }
+    const [, key, rest = ""] = line.match(/^([A-Za-z_]\w*)\s*:\s*(.*)$/) ?? [];
+    const value = rest.trim();
+    const repairable = /^[[{]/.test(value) ? scan(value, { closers: [], quote: "" }) === "text after" : value.includes(":") && !/^["']/.test(value) && !load(line).data;
+    return repairable ? `${key}: |-
+  ${value}` : line;
+  };
+  return text.split(`
+`).map(repairLine).join(`
 `);
-  const repairable = /^\w+\s*:/.test(text) && !/^["']/.test(value) && (/^[[{]/.test(value) ? hasTextAfterBrackets(value) : value.includes(":") && !load(firstLine).data);
-  return repairable ? [`${key}: |-`, `  ${value}`, ...rest].join(`
-`) : text;
 }
 function readFrontmatter(frontmatterText) {
   const entries = splitEntries(frontmatterText);
@@ -66,14 +90,13 @@ function readFrontmatter(frontmatterText) {
   if (whole.data)
     return { data: whole.data, entries, broken: [] };
   const broken = entries.filter((entry) => !load(entry.text).data);
-  const repaired = load(entries.map(repair).join(`
-`));
+  const repaired = load(repair(frontmatterText));
   if (repaired.data)
     return { data: repaired.data, entries, broken };
   const data = {};
   let error;
   for (const entry of entries) {
-    const own = load(repair(entry));
+    const own = load(repair(entry.text));
     if (!own.data)
       error ??= { reason: own.reason, entry };
     Object.assign(data, own.data ?? { [entry.key]: entry.value.replace(/^['"]|['"]$/g, "") });
@@ -223,7 +246,7 @@ function parseSkillMd(skillPath) {
   if (lines[0].trim() !== "---") {
     throw new Error("SKILL.md missing frontmatter (no opening ---)");
   }
-  const endIdx = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  const endIdx = lines.findIndex((line, index) => index > 0 && line.startsWith("---"));
   if (endIdx === -1) {
     throw new Error("SKILL.md missing frontmatter (no closing ---)");
   }

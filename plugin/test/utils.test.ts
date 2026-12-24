@@ -44,6 +44,12 @@ test("literal block scalar keeps line breaks and blank lines", () => {
   )
 })
 
+test("an indented --- inside a block scalar does not end the frontmatter", () => {
+  withSkillLines(["---", "name: s", "description: |", "  a", "  ---", "  b", ...CLOSE], (skillPath) =>
+    expect(parseSkillMd(skillPath).description).toBe("a\n---\nb\n"),
+  )
+})
+
 test("folded block scalar folds adjacent lines and keeps a blank line as a break", () => {
   withSkillLines(
     [
