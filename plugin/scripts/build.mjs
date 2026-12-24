@@ -57,6 +57,7 @@ execFileSync(
     "--outfile=dist/skill-creator.js",
     "--external=@opencode-ai/plugin",
     "--external=@opencode/plugin",
+    "--external=yaml",
   ],
   { cwd: pluginRoot, stdio: "inherit" },
 )
