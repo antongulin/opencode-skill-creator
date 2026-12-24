@@ -77,9 +77,9 @@ For new skills, default to a staging location instead of the current repo/worktr
 Based on the user interview, fill in these components:
 
 - **name**: Skill identifier (kebab-case, 1–64 chars, regex `^[a-z0-9]+(-[a-z0-9]+)*$`)
-- **description**: When to trigger, what it does. This is the primary triggering mechanism — include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently OpenCode has a tendency to "undertrigger" skills — to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal data.", you might write "How to build a simple fast dashboard to display internal data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
+- **description**: What the skill does. For skills visible to the model, the description is the primary triggering mechanism — include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently OpenCode has a tendency to "undertrigger" skills — to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal data.", you might write "How to build a simple fast dashboard to display internal data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
 - **compatibility**: Required tools, dependencies (optional, rarely needed)
-- **disable-model-invocation**: Set to `true` to keep the skill off the model's list of available skills; it can still be loaded explicitly by its ID. Same effect as `metadata.opencode/autoinvoke: false`, which wins when both are set ([OpenCode skills docs](https://opencode.ai/docs/skills/), checked 2026-12-06). Optional; use it for skills that should run only on request.
+- **disable-model-invocation** (OpenCode V2.0.23+): Set to `true` to keep the skill off the model's list of available skills while allowing explicit loading by ID. V1 ignores this field. A valid `metadata.opencode/autoinvoke` value takes precedence when both fields are set, and `false` has the same request-only effect. For a request-only skill, write a plain description and skip trigger evaluation and description optimization because the trigger fixture represents a skill visible to the model. [OpenCode V2 skills docs](https://opencode.ai/docs/skills/)
 - **the rest of the skill :)**
 
 ### Skill Writing Guide
@@ -351,7 +351,7 @@ This is optional, requires the Task tool (using `general` subagent type), and mo
 
 ## Description Optimization
 
-The description field in SKILL.md frontmatter is the primary mechanism that determines whether OpenCode invokes a skill. After creating or improving a skill, offer to optimize the description for better triggering accuracy.
+For skills visible to the model, the description field in SKILL.md frontmatter is the primary trigger. After creating or improving one of these skills, offer to optimize the description for better triggering accuracy.
 
 ### Step 1: Generate trigger eval queries
 

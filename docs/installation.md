@@ -47,7 +47,7 @@ For V2, add the package to the `plugins` array in your existing project `opencod
 
 Restart OpenCode in the configured project. This skips the installer CLI; OpenCode still obtains the plugin from npm. It is not an offline installation recipe. For V1 ≥ 1.18.29, use the singular `plugin` key instead; see [V1 setup and entrypoint details](../plugin/README.md#supported-v1-setup-manual).
 
-Official references: [OpenCode V2 plugins](https://opencode.ai/v2/docs/plugins) and [V1 plugins](https://opencode.ai/docs/plugins/). Restarting is a practical setup step across supported versions; some V2 changes can also reload automatically.
+Official references: [OpenCode V2 plugins](https://opencode.ai/docs/plugins/) and [V1 plugins](https://opencode.ai/v1/docs/plugins/). Restarting is a practical setup step across supported versions; some V2 changes can also reload automatically.
 
 ## Verify the installation
 

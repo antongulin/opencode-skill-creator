@@ -1,12 +1,13 @@
 /**
  * Skill validation — validates SKILL.md frontmatter and structure.
  *
- * Mirrors scripts/quick_validate.py. Uses hand-parsed YAML (no PyYAML
- * equivalent needed — we parse frontmatter manually like utils.ts).
+ * Mirrors scripts/quick_validate.py for the common frontmatter checks.
+ * Parses YAML to read the nested OpenCode metadata override.
  */
 
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"
+import { parse } from "yaml"
 
 export interface ValidationResult {
   valid: boolean
@@ -25,10 +26,9 @@ const ALLOWED_PROPERTIES = new Set([
 ])
 
 /**
- * Values OpenCode reads for `disable-model-invocation`, compared trimmed and
- * lowercased (`booleanValue` in OpenCode's
- * `packages/core/src/config/plugin/skill-file.ts`, checked 2026-12-06).
- * OpenCode ignores any other value.
+ * Boolean spellings from OpenCode V2's `booleanValue` in
+ * `packages/core/src/config/plugin/skill-file.ts`, used for
+ * `disable-model-invocation` and `metadata.opencode/autoinvoke`.
  */
 const BOOLEAN_LIKE_VALUES = new Set([
   "true",
@@ -72,6 +72,42 @@ function scalarText(raw: string): string | undefined {
     return raw.slice(1, end)
   }
   return raw.replace(/\s+#.*$/, "")
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function validateMetadataAutoinvoke(frontmatterText: string): ValidationResult | undefined {
+  let frontmatter: unknown
+  try {
+    frontmatter = parse(frontmatterText, {
+      version: "1.1",
+      // Match the host's numeric forms without resolving y/n as booleans.
+      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
+      logLevel: "silent",
+    })
+  } catch {
+    // The existing validator owns diagnostics for malformed frontmatter.
+    return undefined
+  }
+
+  const key = "opencode/autoinvoke"
+  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata)) return undefined
+  if (!Object.hasOwn(frontmatter.metadata, key)) return undefined
+
+  const value = frontmatter.metadata[key]
+  if (
+    typeof value === "boolean" ||
+    value === 0 ||
+    value === 1 ||
+    (typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
+  ) return undefined
+
+  return {
+    valid: false,
+    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0).",
+  }
 }
 
 /**
@@ -254,5 +290,5 @@ export function validateSkill(skillPath: string): ValidationResult {
     }
   }
 
-  return { valid: true, message: "Skill is valid!" }
+  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" }
 }
