@@ -18,7 +18,7 @@ import {
   classifyEvalFailures,
   formatFailureDiagnostics,
 } from "./failure-taxonomy"
-import { buildOpencodeEnv, isFailedProcess, runProcess } from "./process"
+import { buildOpencodeEnv, isFailedProcess, runProcess, supportsArchivedRun } from "./process"
 import { abortError } from "./run-eval"
 import type { EvalOutput, EvalResultItem } from "./run-eval"
 
@@ -40,7 +40,16 @@ async function callOpenCode(
 
   try {
     if (opts.signal?.aborted) throw abortError()
-    const cmd = ["opencode", "run", "--format", "json"]
+    // The improvement child runs with no explicit cwd. Pin PWD/cwd to the root
+    // the improvement belongs to, so project providers/agents resolve from the
+    // selected project instead of a stale caller PWD.
+    const cwd = opts.projectRoot ?? process.cwd()
+    const archived = await supportsArchivedRun(cwd, opts.signal)
+    if (opts.signal?.aborted) throw abortError()
+
+    const cmd = ["opencode", "run"]
+    if (archived) cmd.push("--archived")
+    cmd.push("--format", "json")
     if (model) cmd.push("--model", model)
     // Use `--` to terminate option parsing so the trailing prompt is treated
     // as a positional message instead of another --file value.
@@ -86,10 +95,6 @@ async function callOpenCode(
       }
     }
 
-    // The improvement child runs with no explicit cwd. Pin PWD/cwd to the root
-    // the improvement belongs to, so project providers/agents resolve from the
-    // selected project instead of a stale caller PWD.
-    const cwd = opts.projectRoot ?? process.cwd()
     const result = await runProcess(cmd, {
       cwd,
       env: buildOpencodeEnv(cwd),

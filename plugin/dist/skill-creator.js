@@ -1166,6 +1166,29 @@ function isFailedProcess(result) {
 function buildOpencodeEnv(cwd) {
   return { ...process.env, PWD: cwd };
 }
+var archivedRunSupport = new Map;
+async function supportsArchivedRun(cwd, signal) {
+  const key = process.env.PATH ?? "";
+  const known = archivedRunSupport.get(key);
+  if (known !== undefined)
+    return known;
+  let result;
+  try {
+    result = await runProcess(["opencode", "run", "--help"], {
+      cwd,
+      env: buildOpencodeEnv(cwd),
+      timeoutMs: 30000,
+      signal
+    });
+  } catch {
+    return false;
+  }
+  if (result.aborted || isFailedProcess(result))
+    return false;
+  const supported = /--archived\b/.test(result.stdout + result.stderr);
+  archivedRunSupport.set(key, supported);
+  return supported;
+}
 function runProcess(command, opts) {
   return new Promise((resolve, reject) => {
     const [file, ...args] = command;
@@ -1274,6 +1297,7 @@ function buildOpenCodeRunCommand(query, opts) {
   const cmd = [
     "opencode",
     "run",
+    ...opts.archived ? ["--archived"] : [],
     "--format",
     "json",
     "--agent",
@@ -1644,7 +1668,7 @@ function symlinkProjectOpenCodeConfig(projectRoot, evalRoot, skillName, excluded
   }
   mirrorRootConfigDocuments(projectRoot, evalRoot, excludedSkillPath);
 }
-async function runSingleQuery(query, skillName, skillDescription, timeout, projectRoot, agent, triggerOnly, model, signal, excludedSkillPath) {
+async function runSingleQuery(query, skillName, skillDescription, timeout, projectRoot, agent, triggerOnly, model, signal, excludedSkillPath, archived) {
   if (!SKILL_NAME_RE.test(skillName)) {
     throw new Error(`Invalid skill name "${skillName}". Expected kebab-case (lowercase letters, numbers, and hyphens only).`);
   }
@@ -1675,7 +1699,7 @@ async function runSingleQuery(query, skillName, skillDescription, timeout, proje
     ].join(`
 `);
     writeFileSync(skillFile, skillContent);
-    const cmd = buildOpenCodeRunCommand(query, { agent, model });
+    const cmd = buildOpenCodeRunCommand(query, { agent, model, archived });
     let buffer = "";
     let triggered = false;
     const maxStderrChars = 64 * 1024;
@@ -1806,6 +1830,7 @@ async function runEval(opts) {
       jobs.push({ item, runIdx: r, itemIndex });
     }
   });
+  const archived = jobs.length > 0 && await supportsArchivedRun(projectRoot, signal);
   const jobResults = [];
   let idx = 0;
   let abortedDuringRun = false;
@@ -1819,7 +1844,7 @@ async function runEval(opts) {
       if (!job)
         break;
       try {
-        const triggered = await runSingleQuery(job.item.query, skillName, description, timeout, projectRoot, agent, triggerOnly, model, signal, excludedSkillPath);
+        const triggered = await runSingleQuery(job.item.query, skillName, description, timeout, projectRoot, agent, triggerOnly, model, signal, excludedSkillPath, archived);
         jobResults.push({
           itemIndex: job.itemIndex,
           triggered,
@@ -1910,7 +1935,14 @@ async function callOpenCode(prompt, model, timeout = 300, opts = {}) {
   try {
     if (opts.signal?.aborted)
       throw abortError();
-    const cmd = ["opencode", "run", "--format", "json"];
+    const cwd = opts.projectRoot ?? process.cwd();
+    const archived = await supportsArchivedRun(cwd, opts.signal);
+    if (opts.signal?.aborted)
+      throw abortError();
+    const cmd = ["opencode", "run"];
+    if (archived)
+      cmd.push("--archived");
+    cmd.push("--format", "json");
     if (model)
       cmd.push("--model", model);
     cmd.push("--file", tmpPath, "--", "Process the attached file and follow its instructions.");
@@ -1951,7 +1983,6 @@ async function callOpenCode(prompt, model, timeout = 300, opts = {}) {
         lineBuffer = "";
       }
     };
-    const cwd = opts.projectRoot ?? process.cwd();
     const result = await runProcess(cmd, {
       cwd,
       env: buildOpencodeEnv(cwd),

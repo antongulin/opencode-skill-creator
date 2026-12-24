@@ -49,6 +49,40 @@ export function buildOpencodeEnv(cwd: string): NodeJS.ProcessEnv {
   return { ...process.env, PWD: cwd }
 }
 
+const archivedRunSupport = new Map<string, boolean>()
+
+/**
+ * Whether the `opencode` on PATH accepts `run --archived`. OpenCode added the
+ * flag in V2.2.6; V1 and earlier V2 releases reject unknown flags, which would
+ * fail every scripted run.
+ *
+ * The answer is remembered per PATH. A check that fails counts as unsupported
+ * and is not remembered: the run still works and its session stays visible.
+ */
+export async function supportsArchivedRun(cwd: string, signal?: AbortSignal): Promise<boolean> {
+  const key = process.env.PATH ?? ""
+  const known = archivedRunSupport.get(key)
+  if (known !== undefined) return known
+
+  let result: RunProcessResult
+  try {
+    result = await runProcess(["opencode", "run", "--help"], {
+      cwd,
+      env: buildOpencodeEnv(cwd),
+      timeoutMs: 30_000,
+      signal,
+    })
+  } catch {
+    return false
+  }
+  if (result.aborted || isFailedProcess(result)) return false
+
+  // V1 prints its help to stderr, V2 to stdout.
+  const supported = /--archived\b/.test(result.stdout + result.stderr)
+  archivedRunSupport.set(key, supported)
+  return supported
+}
+
 /**
  * Spawn a command without a shell, collect stdout/stderr, and optionally stream
  * stdout chunks to a parser. Rejects only when the process cannot be spawned;

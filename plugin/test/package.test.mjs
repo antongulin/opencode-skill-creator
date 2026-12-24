@@ -1093,6 +1093,8 @@ if (argv.includes("debug") && argv.includes("skill")) {
   process.stdout.write("[]\\n")
   process.exit(0)
 }
+// Answer the \`opencode run --help\` flag check at once, without the flag.
+if (argv.includes("--help")) process.exit(0)
 const cwd = process.cwd()
 let marker = null
 try { marker = fs.readFileSync(path.join(cwd, ".opencode", "probe-marker.txt"), "utf8") } catch {}
@@ -1235,6 +1237,8 @@ const fs = require("fs")
 const path = require("path")
 const argv = process.argv.slice(2)
 if (argv.includes("debug") && argv.includes("skill")) { process.stdout.write("[]\\n"); process.exit(0) }
+// Answer the \`opencode run --help\` flag check at once, without the flag.
+if (argv.includes("--help")) process.exit(0)
 const cwd = process.cwd()
 const SECRET = ${JSON.stringify(secret)}
 let candidateBodyPresent = false

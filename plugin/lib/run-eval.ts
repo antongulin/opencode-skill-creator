@@ -28,7 +28,7 @@ import { randomBytes } from "crypto"
 import { tmpdir as osTmpdir } from "os"
 import { parse as parseJsonc } from "jsonc-parser"
 
-import { buildOpencodeEnv, isFailedProcess, runProcess } from "./process"
+import { buildOpencodeEnv, isFailedProcess, runProcess, supportsArchivedRun } from "./process"
 
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -96,11 +96,12 @@ const ALL_ZERO_WARNING =
 
 export function buildOpenCodeRunCommand(
   query: string,
-  opts: { agent?: string; model?: string },
+  opts: { agent?: string; model?: string; archived?: boolean },
 ): string[] {
   const cmd = [
     "opencode",
     "run",
+    ...(opts.archived ? ["--archived"] : []),
     "--format",
     "json",
     "--agent",
@@ -716,6 +717,7 @@ async function runSingleQuery(
   model?: string,
   signal?: AbortSignal,
   excludedSkillPath?: string,
+  archived?: boolean,
 ): Promise<boolean> {
   if (!SKILL_NAME_RE.test(skillName)) {
     throw new Error(
@@ -751,7 +753,7 @@ async function runSingleQuery(
     ].join("\n")
     writeFileSync(skillFile, skillContent)
 
-    const cmd = buildOpenCodeRunCommand(query, { agent, model })
+    const cmd = buildOpenCodeRunCommand(query, { agent, model, archived })
 
     // Collect output with timeout and detect skill invocation from JSON events.
     let buffer = ""
@@ -984,6 +986,8 @@ export async function runEval(opts: RunEvalOptions): Promise<EvalOutput> {
     }
   })
 
+  const archived = jobs.length > 0 && (await supportsArchivedRun(projectRoot, signal))
+
   // Concurrency-limited execution
   const jobResults: EvalJobResult[] = []
   let idx = 0
@@ -1010,6 +1014,7 @@ export async function runEval(opts: RunEvalOptions): Promise<EvalOutput> {
           model,
           signal,
           excludedSkillPath,
+          archived,
         )
         jobResults.push({
           itemIndex: job.itemIndex,
