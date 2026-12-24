@@ -172,7 +172,6 @@ var BOOLEAN_LIKE_VALUES = new Set([
   "off",
   "0"
 ]);
-var DISABLE_ENTRY_RE = /^(["']?)disable-model-invocation\1[ \t]*:(.*(?:\n(?:[ \t].*)?)*)/m;
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -201,6 +200,16 @@ function parseFrontmatter(frontmatterText) {
   } catch {}
   return { data: {}, hasErrors: true };
 }
+function readField(frontmatterText, key) {
+  const { data, hasErrors } = parseFrontmatter(frontmatterText);
+  if (!hasErrors)
+    return Object.hasOwn(data, key) ? { value: data[key] } : undefined;
+  const entry = frontmatterText.match(new RegExp(`^(["']?)${key}\\1[ \\t]*:(.*(?:\\n(?:[ \\t].*)?)*)`, "m"));
+  if (!entry)
+    return;
+  const own = parseFrontmatter(entry[0]);
+  return { value: own.data[key], malformed: own.hasErrors ? entry[2] : undefined };
+}
 function validateSkill(skillPath) {
   const skillMdPath = join2(skillPath, "SKILL.md");
   if (!existsSync(skillMdPath)) {
@@ -224,7 +233,7 @@ function validateSkill(skillPath) {
 `);
   for (const [index, line] of frontmatterLines.entries()) {
     if (inMultiline) {
-      if (line.startsWith("  ") || line.startsWith("\t")) {
+      if (line === "" || /^[ \t]/.test(line)) {
         currentValue += " " + line.trim();
         continue;
       } else {
@@ -317,19 +326,13 @@ function validateSkill(skillPath) {
       };
     }
   }
-  const { data, hasErrors } = parseFrontmatter(frontmatterText);
   const disableKey = "disable-model-invocation";
-  const disableEntry = hasErrors ? frontmatterText.match(DISABLE_ENTRY_RE) : null;
-  if (disableEntry) {
-    const own = parseFrontmatter(disableEntry[0]);
-    const value = own.hasErrors ? disableEntry[2] : own.data[disableKey];
-    if (own.hasErrors || !isBooleanLike(value))
-      return invalidBoolean(disableKey, value);
-  } else if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
-    return invalidBoolean(disableKey, data[disableKey]);
+  const disable = readField(frontmatterText, disableKey);
+  if (disable && (disable.malformed !== undefined || !isBooleanLike(disable.value))) {
+    return invalidBoolean(disableKey, disable.malformed ?? disable.value);
   }
   const autoinvokeKey = "opencode/autoinvoke";
-  const { metadata } = data;
+  const metadata = readField(frontmatterText, "metadata")?.value;
   if (isRecord(metadata) && Object.hasOwn(metadata, autoinvokeKey) && !isBooleanLike(metadata[autoinvokeKey])) {
     return invalidBoolean(`metadata.${autoinvokeKey}`, metadata[autoinvokeKey]);
   }

@@ -528,3 +528,27 @@ ${entry}`,
     )
   }
 })
+
+test("an unresolved alias in another field does not hide an invalid autoinvoke value", () => {
+  for (const [value, valid] of [["false", true], ["1.0", true], ["maybe", false]] as const) {
+    withSkill(
+      `name: pdf-reader
+description: *Use* for PDF files after 10:30.
+metadata:
+  opencode/autoinvoke: ${value}`,
+      (skillPath) => expect({ value, valid: validateSkill(skillPath).valid }).toEqual({ value, valid }),
+    )
+  }
+})
+
+test("a block description is read with one-space indentation and past blank lines", () => {
+  for (const [text, message] of [
+    [" Use for PDF files.", "Skill is valid!"],
+    ["\n  Use for PDF files.", "Skill is valid!"],
+    ["  Use for PDF files.\n\n  Not for <b>.", "Description cannot contain angle brackets (< or >)"],
+  ]) {
+    withSkill(`name: pdf-reader\ndescription: |\n${text}\nlicense: MIT`, (skillPath) =>
+      expect(validateSkill(skillPath).message).toBe(message),
+    )
+  }
+})

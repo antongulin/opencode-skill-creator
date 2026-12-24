@@ -44,9 +44,6 @@ const BOOLEAN_LIKE_VALUES = new Set([
   "0",
 ])
 
-/** The `disable-model-invocation` entry: its key line and the indented lines below it. */
-const DISABLE_ENTRY_RE = /^(["']?)disable-model-invocation\1[ \t]*:(.*(?:\n(?:[ \t].*)?)*)/m
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -88,6 +85,26 @@ function parseFrontmatter(
 }
 
 /**
+ * Read one top-level field, or undefined when it is absent. In malformed
+ * frontmatter the field's own lines (the key line and the indented lines below
+ * it) are parsed alone, so an error in another field cannot change it.
+ * `malformed` holds the raw text when the field itself is malformed.
+ */
+function readField(
+  frontmatterText: string,
+  key: string,
+): { value: unknown; malformed?: string } | undefined {
+  const { data, hasErrors } = parseFrontmatter(frontmatterText)
+  if (!hasErrors) return Object.hasOwn(data, key) ? { value: data[key] } : undefined
+  const entry = frontmatterText.match(
+    new RegExp(`^(["']?)${key}\\1[ \\t]*:(.*(?:\\n(?:[ \\t].*)?)*)`, "m"),
+  )
+  if (!entry) return undefined
+  const own = parseFrontmatter(entry[0])
+  return { value: own.data[key], malformed: own.hasErrors ? entry[2] : undefined }
+}
+
+/**
  * Validate a skill directory.
  *
  * Checks that SKILL.md exists, has well-formed YAML frontmatter with required
@@ -126,7 +143,7 @@ export function validateSkill(skillPath: string): ValidationResult {
   const frontmatterLines = frontmatterText.split("\n")
   for (const [index, line] of frontmatterLines.entries()) {
     if (inMultiline) {
-      if (line.startsWith("  ") || line.startsWith("\t")) {
+      if (line === "" || /^[ \t]/.test(line)) {
         currentValue += " " + line.trim()
         continue
       } else {
@@ -246,22 +263,15 @@ export function validateSkill(skillPath: string): ValidationResult {
     }
   }
 
-  // Validate the optional boolean fields as OpenCode reads them. When the
-  // frontmatter is malformed, `disable-model-invocation` is parsed on its own,
-  // so an error in another field cannot change its value.
-  const { data, hasErrors } = parseFrontmatter(frontmatterText)
+  // Validate the optional boolean fields as OpenCode reads them
   const disableKey = "disable-model-invocation"
-  const disableEntry = hasErrors ? frontmatterText.match(DISABLE_ENTRY_RE) : null
-  if (disableEntry) {
-    const own = parseFrontmatter(disableEntry[0])
-    const value = own.hasErrors ? disableEntry[2] : own.data[disableKey]
-    if (own.hasErrors || !isBooleanLike(value)) return invalidBoolean(disableKey, value)
-  } else if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
-    return invalidBoolean(disableKey, data[disableKey])
+  const disable = readField(frontmatterText, disableKey)
+  if (disable && (disable.malformed !== undefined || !isBooleanLike(disable.value))) {
+    return invalidBoolean(disableKey, disable.malformed ?? disable.value)
   }
 
   const autoinvokeKey = "opencode/autoinvoke"
-  const { metadata } = data
+  const metadata = readField(frontmatterText, "metadata")?.value
   if (
     isRecord(metadata) &&
     Object.hasOwn(metadata, autoinvokeKey) &&
