@@ -271,7 +271,14 @@ export function validateSkill(skillPath: string): ValidationResult {
   }
 
   const autoinvokeKey = "opencode/autoinvoke"
-  const metadata = readField(frontmatterText, "metadata")?.value
+  const metadataField = readField(frontmatterText, "metadata")
+  if (metadataField?.malformed !== undefined) {
+    return {
+      valid: false,
+      message: "Invalid YAML in 'metadata'. OpenCode cannot load a skill with malformed metadata. Quote values that contain special characters.",
+    }
+  }
+  const metadata = metadataField?.value
   if (
     isRecord(metadata) &&
     Object.hasOwn(metadata, autoinvokeKey) &&

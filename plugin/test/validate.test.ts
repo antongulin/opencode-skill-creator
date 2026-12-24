@@ -552,3 +552,19 @@ test("a block description is read with one-space indentation and past blank line
     )
   }
 })
+
+test("malformed metadata fails validation", () => {
+  for (const metadata of [
+    `opencode/autoinvoke: "false" extra`,
+    "opencode/autoinvoke: *missing",
+    "opencode/autoinvoke: false\n  note: [PDF] files",
+  ]) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+metadata:
+  ${metadata}`,
+      (skillPath) => expect(validateSkill(skillPath).message).toContain("Invalid YAML in 'metadata'"),
+    )
+  }
+})
