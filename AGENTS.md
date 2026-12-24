@@ -117,16 +117,17 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ### Frontmatter reading, eval identity, and managed-install ownership
 
-- `parseSkillMd` (`plugin/lib/utils.ts`) reads a **bounded** block-scalar subset:
-  indicator `|`/`>`, optional chomping (`+`/`-`), and optional explicit indent
-  `1-9` in either order. Scalar values match the YAML reference for that subset
-  (literal keeps breaks/indent/trailing spaces; folded folds adjacent lines and
-  keeps blank lines and more-indented lines). Chomping mirrors the reference
-  exactly: `-` strips all trailing breaks, default clips to one trailing break
-  for a non-empty block, and `+` keeps every trailing break (including a
-  blank-only block's blank lines). It is **not** a general YAML parser (no
-  anchors, escapes, flow maps). CRLF is normalized in the description value only;
+- `readFrontmatter` (`plugin/lib/frontmatter.ts`) is the only reader of SKILL.md
+  frontmatter; `parseSkillMd` and `validateSkill` share it. It follows OpenCode's
+  `packages/core/src/config/markdown.ts`: the `js-yaml` 3 parser inside gray-matter, then
+  a second try with some values turned into block text. Keep the `js-yaml` major version in
+  step with gray-matter; another YAML parser accepts different input.
+- `parseSkillMd` reads name and description as OpenCode does, and each on its own when
+  OpenCode cannot load the frontmatter. CRLF is normalized in these values only;
   `fullContent` bytes are unchanged.
+- `validateSkill` rejects frontmatter that OpenCode cannot load, and an unquoted `: ` even
+  where OpenCode repairs it. It accepts for `disable-model-invocation` and
+  `metadata.opencode/autoinvoke` the values that OpenCode's `booleanValue` accepts.
 - Eval results are identified **per eval-set item**, never by query text:
   `runEval` aggregates by item index and returns one result per item in eval-set
   order, so duplicate queries keep their own labels/counts and `runLoop` splits
@@ -188,8 +189,9 @@ distinct ownership boundary.
   (`skill-creator.ts`, `runtime-entry.ts`, `lib/`), the committed `dist/` bundle, the installer
   CLI (`bin/`), the build script (`scripts/build.mjs`), and the test suites. Build with
   `npm run build`; verify with `npm test` and `npm run test:ts`. The bundle must externalize
-  `@opencode-ai/plugin` and `@opencode/plugin` (bun `--external=<name>` form) and never inline
-  `node_modules`.
+  `@opencode-ai/plugin`, `@opencode/plugin` and `js-yaml` (bun `--external=<name>` form) and never
+  inline `node_modules`. A rebuild without source changes leaves `dist/` unchanged; the release
+  job copies the bumped `package.json` into `dist/`.
 - `opencode-skill-creator/` — the bundled skill (`SKILL.md`, `agents/`, `references/`,
   `templates/`). Copied into `plugin/skill/` and shipped in the package; edit both the source
   skill and the plugin copy when behavior changes.

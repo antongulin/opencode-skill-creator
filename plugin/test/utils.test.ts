@@ -44,6 +44,12 @@ test("literal block scalar keeps line breaks and blank lines", () => {
   )
 })
 
+test("an indented --- inside a block scalar does not end the frontmatter", () => {
+  withSkillLines(["---", "name: s", "description: |", "  a", "  ---", "  b", ...CLOSE], (skillPath) =>
+    expect(parseSkillMd(skillPath).description).toBe("a\n---\nb\n"),
+  )
+})
+
 test("folded block scalar folds adjacent lines and keeps a blank line as a break", () => {
   withSkillLines(
     [
@@ -264,4 +270,41 @@ test("a description value that is not a block scalar header is not treated as on
   withSkillLines(["---", "name: s", "description: a | b", ...CLOSE], (p) => {
     expect(parseSkillMd(p).description).toBe("a | b")
   })
+})
+
+test("one-line values are read without quotes, escapes or a trailing comment", () => {
+  const cases = [
+    ["name: demo # note: x", `description: "Say \\"hi\\": now" # note`, "demo", `Say "hi": now`],
+    [`name: "demo"`, "description: 'It''s for C# code'", "demo", "It's for C# code"],
+    // Not one valid scalar: keep the raw text.
+    ["name: demo", "description: [PDF] Use for files", "demo", "[PDF] Use for files"],
+  ]
+  for (const [nameLine, descriptionLine, name, description] of cases) {
+    withSkillLines(["---", nameLine, descriptionLine, ...CLOSE], (dir) => {
+      const meta = parseSkillMd(dir)
+      expect({ name: meta.name, description: meta.description }).toEqual({ name, description })
+    })
+  }
+})
+
+test("a comment after a block scalar header does not change the block", () => {
+  withSkillLines(
+    ["---", "name: demo", "description: |- # 2 lines + notes", "  first", "  second", ...CLOSE],
+    (dir) => expect(parseSkillMd(dir).description).toBe("first\nsecond"),
+  )
+})
+
+test("a description that wraps over several lines is read in full", () => {
+  for (const [lines, description] of [
+    [["description: 'Use when: the user asks about PDF files, or", "  needs to merge them.'"], "Use when: the user asks about PDF files, or needs to merge them."],
+    [["description: Use for PDF files", "", "  and forms. # note"], "Use for PDF files\nand forms."],
+    [["description:", "  Use for PDF files."], "Use for PDF files."],
+  ] as const) {
+    for (const end of ["", "\r"]) {
+      withSkillLines(["---", "name: demo", ...lines, "license: MIT", ...CLOSE].map((line) => line + end), (dir) => {
+        const meta = parseSkillMd(dir)
+        expect({ name: meta.name, description: meta.description }).toEqual({ name: "demo", description })
+      })
+    }
+  }
 })

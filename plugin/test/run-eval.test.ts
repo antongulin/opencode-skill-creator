@@ -1076,6 +1076,8 @@ function makeEvalHarness(): EvalHarness {
   //                observe/await a running child before aborting it
   //   archivedFlag - this version has `run --archived` (default: rejects it)
   //   helpExitCode - exit code of `run --help` (default 0)
+  //   helpSignal - signal that kills `run --help` before it prints
+  //   helpHangs  - `run --help` never ends on its own
   //   helpLog    - append one line per `run --help` call
   //   startLog   - append `{pid,cwd}` (one JSON line per start) so a test can
   //                count started jobs and later verify their temp roots are gone
@@ -1088,6 +1090,8 @@ const cwd = process.cwd()
 // does not list --archived in its help rejects the flag.
 if (process.argv.includes("--help")) {
   if (scenario.helpLog) fs.appendFileSync(scenario.helpLog, "help\\n")
+  if (scenario.helpSignal) process.kill(process.pid, scenario.helpSignal)
+  if (scenario.helpHangs) return setInterval(() => {}, 1000)
   if (scenario.archivedFlag) process.stdout.write("  --archived    Create the session archived\\n")
   process.exit(scenario.helpExitCode ?? 0)
 }
@@ -1327,6 +1331,13 @@ test("runEval archives its sessions when opencode has the flag, and checks once"
     expect(JSON.parse(readFileSync(argvFile, "utf-8")).slice(0, 2)).toEqual(["run", "--archived"])
     expect(output.summary.run_errors).toBe(0)
     expect(output.summary.passed).toBe(2)
+    // A later eval in the same process reuses the answer.
+    await runEvalWithScenario(
+      harness,
+      { lines: [triggerLine("read")], argvFile, helpLog, archivedFlag: true, exitCode: 0 },
+      { evalSet: [{ query: "three", should_trigger: true }] },
+    )
+    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).toContain("--archived")
     expect(readFileSync(helpLog, "utf-8")).toBe("help\n")
   } finally {
     harness.cleanup()
@@ -1352,18 +1363,47 @@ test("runEval still works on an opencode without the archived flag", async () =>
 })
 
 test("a failed archived-flag check leaves the flag out and is not remembered", async () => {
+  // A failing exit code, and a check that a signal kills before it prints anything.
+  for (const failure of [{ helpExitCode: 1 }, { helpSignal: "SIGKILL" }]) {
+    const harness = makeEvalHarness()
+    const argvFile = join(harness.root, "argv.json")
+    const evalSet = [{ query: "flaky check", should_trigger: true }]
+    const scenario = { lines: [triggerLine("read")], argvFile, archivedFlag: true, exitCode: 0 }
+    try {
+      const failed = await runEvalWithScenario(harness, { ...scenario, ...failure }, { evalSet })
+      expect(failed.summary.run_errors).toBe(0)
+      expect(JSON.parse(readFileSync(argvFile, "utf-8"))).not.toContain("--archived")
+
+      await runEvalWithScenario(harness, scenario, { evalSet })
+      expect(JSON.parse(readFileSync(argvFile, "utf-8"))).toContain("--archived")
+    } finally {
+      harness.cleanup()
+    }
+  }
+})
+
+test("aborting during the archived-flag check stops it and starts no run", async () => {
   const harness = makeEvalHarness()
   const argvFile = join(harness.root, "argv.json")
-  const evalSet = [{ query: "flaky check", should_trigger: true }]
-  const scenario = { lines: [triggerLine("read")], argvFile, archivedFlag: true, exitCode: 0 }
+  const helpLog = join(harness.root, "help.log")
+  const controller = new AbortController()
   try {
-    const failed = await runEvalWithScenario(harness, { ...scenario, helpExitCode: 1 }, { evalSet })
-    expect(failed.summary.run_errors).toBe(0)
-    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).not.toContain("--archived")
+    const run = runEvalWithScenario(
+      harness,
+      { lines: [], argvFile, helpLog, helpHangs: true },
+      { evalSet: [{ query: "never runs", should_trigger: true }], signal: controller.signal },
+    )
+    const outcome = run.then(
+      () => null,
+      (error) => error,
+    )
+    while (!existsSync(helpLog)) await new Promise((resolve) => setTimeout(resolve, 20))
+    controller.abort()
 
-    await runEvalWithScenario(harness, scenario, { evalSet })
-    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).toContain("--archived")
+    expect(isAbortError(await outcome)).toBe(true)
+    expect(existsSync(argvFile)).toBe(false)
   } finally {
+    controller.abort()
     harness.cleanup()
   }
 })

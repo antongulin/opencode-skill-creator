@@ -9,7 +9,102 @@ import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as rea
 // lib/validate.ts
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { parse } from "yaml";
+import { inspect } from "util";
+
+// lib/frontmatter.ts
+import yaml from "js-yaml";
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function load(text) {
+  try {
+    const data = yaml.safeLoad(text);
+    return { data: isRecord(data) ? data : {}, reason: "" };
+  } catch (error) {
+    return { reason: error.reason ?? String(error) };
+  }
+}
+function splitEntries(frontmatterText) {
+  let line = 2;
+  return frontmatterText.split(/\n(?=["']?[A-Za-z_][\w-]*["']?[ \t]*:)/).map((text) => {
+    const match = text.match(/^["']?([A-Za-z_][\w-]*)["']?[ \t]*:(.*)/);
+    const entry = { key: match?.[1] ?? "", value: match?.[2].trim() ?? "", line, text };
+    line += text.split(`
+`).length;
+    return entry;
+  });
+}
+function scanFlow(line, { closers, quote }) {
+  const open = [...closers];
+  for (let i = 0;i < line.length; i++) {
+    const char = line[i];
+    const before = line[i - 1] ?? " ";
+    if (quote) {
+      const escaped = quote === '"' ? char === "\\" : char === "'" && line[i + 1] === "'";
+      if (escaped)
+        i++;
+      else if (char === quote)
+        quote = "";
+    } else if (/["']/.test(char) && /[\s[{,:]/.test(before))
+      quote = char;
+    else if (char === "#" && /\s/.test(before))
+      break;
+    else if (char === "[")
+      open.push("]");
+    else if (char === "{")
+      open.push("}");
+    else if (char === "]" || char === "}") {
+      if (open.pop() !== char)
+        return "closed";
+      if (!open.length)
+        return /^\s*[^\s#]/.test(line.slice(i + 1)) ? "text after" : "closed";
+    }
+  }
+  return { closers: open, quote };
+}
+function repair(text) {
+  let flow;
+  const scan = (line, from) => {
+    const result = scanFlow(line, from);
+    flow = typeof result === "object" ? result : undefined;
+    return result;
+  };
+  const repairLine = (line) => {
+    if (flow) {
+      scan(line, flow);
+      return line;
+    }
+    const [, key, rest = ""] = line.match(/^([A-Za-z_]\w*)\s*:\s*(.*)$/) ?? [];
+    const value = rest.trim();
+    const repairable = /^[[{]/.test(value) ? scan(value, { closers: [], quote: "" }) === "text after" : value.includes(":") && !/^["']/.test(value) && !load(line).data;
+    return repairable ? `${key}: |-
+  ${value}` : line;
+  };
+  return text.split(`
+`).map(repairLine).join(`
+`);
+}
+function readFrontmatter(frontmatterText) {
+  const entries = splitEntries(frontmatterText);
+  const whole = load(frontmatterText);
+  if (whole.data)
+    return { data: whole.data, entries, broken: [] };
+  const broken = entries.filter((entry) => !load(entry.text).data);
+  const repaired = load(repair(frontmatterText));
+  if (repaired.data)
+    return { data: repaired.data, entries, broken };
+  const data = {};
+  let error;
+  for (const entry of entries) {
+    const own = load(repair(entry.text));
+    if (!own.data)
+      error ??= { reason: own.reason, entry };
+    Object.assign(data, own.data ?? { [entry.key]: entry.value.replace(/^['"]|['"]$/g, "") });
+  }
+  return { data, entries, broken, error: error ?? { reason: repaired.reason } };
+}
+
+// lib/validate.ts
 var ALLOWED_PROPERTIES = new Set([
   "name",
   "description",
@@ -29,50 +124,16 @@ var BOOLEAN_LIKE_VALUES = new Set([
   "off",
   "0"
 ]);
-function isQuotedValue(value) {
-  return value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"));
+function isBooleanLike(value) {
+  if (typeof value === "string")
+    return BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase());
+  return typeof value === "boolean" || value === 0 || value === 1;
 }
-function isBlockScalarMarker(value) {
-  return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value);
-}
-function scalarText(raw) {
-  const quote = raw[0];
-  if (quote === '"' || quote === "'") {
-    const end = raw.indexOf(quote, 1);
-    if (end === -1)
-      return;
-    const after = raw.slice(end + 1);
-    if (after.trim() !== "" && !/^\s+#/.test(after))
-      return;
-    return raw.slice(1, end);
-  }
-  return raw.replace(/\s+#.*$/, "");
-}
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function validateMetadataAutoinvoke(frontmatterText) {
-  let frontmatter;
-  try {
-    frontmatter = parse(frontmatterText, {
-      version: "1.1",
-      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
-      logLevel: "silent"
-    });
-  } catch {
-    return;
-  }
-  const key = "opencode/autoinvoke";
-  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata))
-    return;
-  if (!Object.hasOwn(frontmatter.metadata, key))
-    return;
-  const value = frontmatter.metadata[key];
-  if (typeof value === "boolean" || value === 0 || value === 1 || typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
-    return;
+function invalidBoolean(field, value) {
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : inspect(value);
   return {
     valid: false,
-    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0)."
+    message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
   };
 }
 function validateSkill(skillPath) {
@@ -89,209 +150,95 @@ function validateSkill(skillPath) {
   if (!match) {
     return { valid: false, message: "Invalid frontmatter format" };
   }
-  const frontmatterText = match[1];
-  const frontmatter = {};
-  const rawValues = {};
-  let currentKey = "";
-  let currentValue = "";
-  let inMultiline = false;
-  const frontmatterLines = frontmatterText.split(`
-`);
-  for (const [index, line] of frontmatterLines.entries()) {
-    if (inMultiline) {
-      if (line.startsWith("  ") || line.startsWith("\t")) {
-        currentValue += " " + line.trim();
-        continue;
-      } else {
-        frontmatter[currentKey] = currentValue.trim();
-        inMultiline = false;
-      }
-    }
-    const kvMatch = line.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
-    if (kvMatch) {
-      currentKey = kvMatch[1];
-      const value = kvMatch[2].trim();
-      rawValues[currentKey] = value;
-      if (value && !isQuotedValue(value) && !isBlockScalarMarker(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
-        return {
-          valid: false,
-          message: `Invalid frontmatter value for '${currentKey}' on line ${index + 2}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${currentKey}: "your text here").`
-        };
-      }
-      if (isBlockScalarMarker(value)) {
-        currentValue = "";
-        inMultiline = true;
-      } else if (currentKey === "metadata" && (value === "" || value === "{}")) {
-        frontmatter[currentKey] = value;
-      } else {
-        frontmatter[currentKey] = value.replace(/^['"]|['"]$/g, "");
-      }
-    } else if (line.match(/^\s+\w+\s*:/)) {
-      if (!frontmatter["metadata"]) {
-        frontmatter["metadata"] = "(map)";
-      }
-    }
+  const { data, broken, error } = readFrontmatter(match[1]);
+  const colon = broken.find(({ key, value }) => /^[a-z]/.test(key) && (/:[ \t]/.test(value) || value.endsWith(":")));
+  if (colon) {
+    return {
+      valid: false,
+      message: `Invalid frontmatter value for '${colon.key}' on line ${colon.line}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${colon.key}: "your text here").`
+    };
   }
-  if (inMultiline && currentKey) {
-    frontmatter[currentKey] = currentValue.trim();
+  if (error) {
+    const { entry, reason } = error;
+    const place = entry?.key ? `value for '${entry.key}' on line ${entry.line}` : "frontmatter";
+    return {
+      valid: false,
+      message: `Invalid ${place}: not valid YAML (${reason}). The runtime will drop this skill. Hint: quote values that contain special characters.`
+    };
   }
-  const unexpectedKeys = Object.keys(frontmatter).filter((k) => !ALLOWED_PROPERTIES.has(k));
+  const unexpectedKeys = Object.keys(data).filter((k) => /^[a-z][a-z0-9_-]*$/.test(k) && !ALLOWED_PROPERTIES.has(k));
   if (unexpectedKeys.length > 0) {
     return {
       valid: false,
       message: `Unexpected key(s) in SKILL.md frontmatter: ${unexpectedKeys.sort().join(", ")}. Allowed properties are: ${[...ALLOWED_PROPERTIES].sort().join(", ")}`
     };
   }
-  if (!frontmatter["name"]) {
-    return { valid: false, message: "Missing 'name' in frontmatter" };
+  const text = {};
+  for (const key of ["name", "description"]) {
+    const value = data[key] ?? "";
+    if (typeof value !== "string") {
+      return {
+        valid: false,
+        message: `Invalid value for '${key}': the runtime needs text and will drop this skill. Hint: quote the value (e.g. ${key}: "your text here").`
+      };
+    }
+    text[key] = value.trim();
+    if (!text[key])
+      return { valid: false, message: `Missing '${key}' in frontmatter` };
   }
-  if (!frontmatter["description"]) {
-    return { valid: false, message: "Missing 'description' in frontmatter" };
+  const { name, description } = text;
+  if (!/^[a-z0-9-]+$/.test(name)) {
+    return {
+      valid: false,
+      message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`
+    };
   }
-  const name = frontmatter["name"].trim();
-  if (name) {
-    if (!/^[a-z0-9-]+$/.test(name)) {
-      return {
-        valid: false,
-        message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`
-      };
-    }
-    if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
-      return {
-        valid: false,
-        message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`
-      };
-    }
-    if (name.length > 64) {
-      return {
-        valid: false,
-        message: `Name is too long (${name.length} characters). Maximum is 64 characters.`
-      };
-    }
+  if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
+    return {
+      valid: false,
+      message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`
+    };
   }
-  const description = frontmatter["description"].trim();
-  if (description) {
-    if (description.includes("<") || description.includes(">")) {
-      return {
-        valid: false,
-        message: "Description cannot contain angle brackets (< or >)"
-      };
-    }
-    if (description.length > 1024) {
-      return {
-        valid: false,
-        message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`
-      };
-    }
+  if (name.length > 64) {
+    return {
+      valid: false,
+      message: `Name is too long (${name.length} characters). Maximum is 64 characters.`
+    };
   }
-  const compatibility = frontmatter["compatibility"];
-  if (compatibility) {
-    if (compatibility.length > 500) {
-      return {
-        valid: false,
-        message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`
-      };
-    }
+  if (description.includes("<") || description.includes(">")) {
+    return {
+      valid: false,
+      message: "Description cannot contain angle brackets (< or >)"
+    };
   }
-  const rawDisableModelInvocation = rawValues["disable-model-invocation"];
-  if (rawDisableModelInvocation !== undefined) {
-    const text = isBlockScalarMarker(rawDisableModelInvocation) ? frontmatter["disable-model-invocation"] : scalarText(rawDisableModelInvocation);
-    if (text === undefined || !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())) {
-      return {
-        valid: false,
-        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
-      };
-    }
+  if (description.length > 1024) {
+    return {
+      valid: false,
+      message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`
+    };
   }
-  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" };
+  const { compatibility } = data;
+  if (typeof compatibility === "string" && compatibility.trim().length > 500) {
+    return {
+      valid: false,
+      message: `Compatibility is too long (${compatibility.trim().length} characters). Maximum is 500 characters.`
+    };
+  }
+  const disableKey = "disable-model-invocation";
+  if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
+    return invalidBoolean(disableKey, data[disableKey]);
+  }
+  const autoinvokeKey = "opencode/autoinvoke";
+  const { metadata } = data;
+  if (isRecord(metadata) && Object.hasOwn(metadata, autoinvokeKey) && !isBooleanLike(metadata[autoinvokeKey])) {
+    return invalidBoolean(`metadata.${autoinvokeKey}`, metadata[autoinvokeKey]);
+  }
+  return { valid: true, message: "Skill is valid!" };
 }
 
 // lib/utils.ts
 import { readFileSync as readFileSync2 } from "fs";
 import { join as join2 } from "path";
-var BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/;
-function parseBlockScalarHeader(header) {
-  const literal = header.startsWith("|");
-  const chomp = header.includes("-") ? "strip" : header.includes("+") ? "keep" : "clip";
-  const indentMatch = header.match(/[1-9]/);
-  return { literal, chomp, indent: indentMatch ? Number(indentMatch[0]) : null };
-}
-function stripTrailingCr(line) {
-  return line.endsWith("\r") ? line.slice(0, -1) : line;
-}
-function joinLiteral(lines) {
-  return lines.map((line) => line.text).join(`
-`);
-}
-function foldLines(lines) {
-  let out = "";
-  for (let index = 0;index < lines.length; index++) {
-    const line = lines[index];
-    if (index === 0) {
-      out += line.blank ? `
-` : line.text;
-      continue;
-    }
-    const previous = lines[index - 1];
-    if (line.blank) {
-      out += `
-`;
-    } else if (previous.blank) {
-      out += (line.moreIndented ? `
-` : "") + line.text;
-    } else if (previous.moreIndented || line.moreIndented) {
-      out += `
-` + line.text;
-    } else {
-      out += " " + line.text;
-    }
-  }
-  return out;
-}
-function parseBlockScalar(header, lines, startIndex) {
-  const { literal, chomp, indent } = parseBlockScalarHeader(header);
-  const body = [];
-  let blockIndent = indent;
-  let index = startIndex;
-  while (index < lines.length) {
-    const raw = stripTrailingCr(lines[index]);
-    if (raw.trim() === "") {
-      body.push({ text: "", blank: true, moreIndented: false });
-      index++;
-      continue;
-    }
-    const lineIndent = raw.length - raw.trimStart().length;
-    if (blockIndent === null) {
-      if (lineIndent === 0)
-        break;
-      blockIndent = lineIndent;
-    }
-    if (lineIndent < blockIndent)
-      break;
-    body.push({
-      text: raw.slice(blockIndent),
-      blank: false,
-      moreIndented: lineIndent > blockIndent
-    });
-    index++;
-  }
-  let end = body.length;
-  while (end > 0 && body[end - 1].blank)
-    end--;
-  const trailingBlanks = body.length - end;
-  const content = body.slice(0, end);
-  const joined = literal ? joinLiteral(content) : foldLines(content);
-  let suffix = "";
-  if (chomp === "keep") {
-    const breaks = (content.length > 0 ? 1 : 0) + trailingBlanks;
-    suffix = `
-`.repeat(breaks);
-  } else if (chomp === "clip" && content.length > 0) {
-    suffix = `
-`;
-  }
-  return { value: joined + suffix, next: index };
-}
 function parseSkillMd(skillPath) {
   const content = readFileSync2(join2(skillPath, "SKILL.md"), "utf-8");
   const lines = content.split(`
@@ -299,38 +246,20 @@ function parseSkillMd(skillPath) {
   if (lines[0].trim() !== "---") {
     throw new Error("SKILL.md missing frontmatter (no opening ---)");
   }
-  let endIdx = null;
-  for (let i = 1;i < lines.length; i++) {
-    if (lines[i].trim() === "---") {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === null) {
+  const endIdx = lines.findIndex((line, index) => index > 0 && line.startsWith("---"));
+  if (endIdx === -1) {
     throw new Error("SKILL.md missing frontmatter (no closing ---)");
   }
-  let name = "";
-  let description = "";
-  const frontmatterLines = lines.slice(1, endIdx);
-  let i = 0;
-  while (i < frontmatterLines.length) {
-    const line = frontmatterLines[i];
-    if (line.startsWith("name:")) {
-      name = line.slice("name:".length).trim().replace(/^['"]|['"]$/g, "");
-    } else if (line.startsWith("description:")) {
-      const value = line.slice("description:".length).trim();
-      if (BLOCK_SCALAR_HEADER_RE.test(value)) {
-        const parsed = parseBlockScalar(value, frontmatterLines, i + 1);
-        description = parsed.value;
-        i = parsed.next;
-        continue;
-      } else {
-        description = value.replace(/^['"]|['"]$/g, "");
-      }
-    }
-    i++;
-  }
-  return { name, description, fullContent: content };
+  const frontmatterText = lines.slice(1, endIdx).map((line) => `${line.replace(/\r$/, "")}
+`).join("");
+  const { data, entries } = readFrontmatter(frontmatterText);
+  const text = (key) => {
+    const value = data[key];
+    if (typeof value === "string")
+      return value;
+    return value == null ? "" : entries.find((entry) => entry.key === key)?.value ?? "";
+  };
+  return { name: text("name"), description: text("description"), fullContent: content };
 }
 
 // lib/run-eval.ts
@@ -347,7 +276,7 @@ import {
   symlinkSync,
   writeFileSync
 } from "fs";
-import { dirname, isAbsolute, join as join3, parse as parse4, relative, resolve, sep } from "path";
+import { dirname, isAbsolute, join as join3, parse as parse3, relative, resolve, sep } from "path";
 import { randomBytes } from "crypto";
 import { tmpdir as osTmpdir } from "os";
 
@@ -807,7 +736,7 @@ var ParseOptions;
     allowTrailingComma: false
   };
 })(ParseOptions || (ParseOptions = {}));
-function parse2(text, errors = [], options = ParseOptions.DEFAULT) {
+function parse(text, errors = [], options = ParseOptions.DEFAULT) {
   let currentProperty = null;
   let currentParent = [];
   const previousParents = [];
@@ -1134,7 +1063,7 @@ var SyntaxKind;
   SyntaxKind[SyntaxKind["Unknown"] = 16] = "Unknown";
   SyntaxKind[SyntaxKind["EOF"] = 17] = "EOF";
 })(SyntaxKind || (SyntaxKind = {}));
-var parse3 = parse2;
+var parse2 = parse;
 var ParseErrorCode;
 (function(ParseErrorCode) {
   ParseErrorCode[ParseErrorCode["InvalidSymbol"] = 1] = "InvalidSymbol";
@@ -1183,7 +1112,7 @@ async function supportsArchivedRun(cwd, signal) {
   } catch {
     return false;
   }
-  if (result.aborted || isFailedProcess(result))
+  if (result.aborted || result.timedOut || result.exitCode !== 0)
     return false;
   const supported = /--archived\b/.test(result.stdout + result.stderr);
   archivedRunSupport.set(key, supported);
@@ -1396,7 +1325,7 @@ function createV2SkillEnumerator(ctx) {
 }
 function findProjectRoot(cwd) {
   let current = cwd ?? process.cwd();
-  const { root } = parse4(current);
+  const { root } = parse3(current);
   while (true) {
     if (existsSync2(join3(current, ".opencode")))
       return current;
@@ -1457,7 +1386,7 @@ function isAncestorOfExcludedSkill(excludedSkillPath, absolute) {
 }
 function collectRelativeConfigRefs(projectRoot, configFileName) {
   const text = readFileSync3(join3(projectRoot, configFileName), "utf-8");
-  const data = parse3(text);
+  const data = parse2(text);
   if (!data || typeof data !== "object")
     return [];
   const referenced = [];

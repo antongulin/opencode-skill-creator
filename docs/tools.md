@@ -80,7 +80,7 @@ The [Docker Compose example](../examples/docker-compose-helper/) includes optimi
 - **Per-item identity:** repeated query text with different labels stays separate. With at least one worker and run per item, eval returns one result per scheduled item in eval-set order. The optimization loop splits results by position against the train/test sets, so duplicate text across the split retains each item's result.
 - **Bounded block scalars:** descriptions support `|`/`>` with optional chomping (`+`/`-`) and explicit indent (`1`–`9`) in either order. Literal breaks, folded paragraphs, blank and more-indented lines, and clip/strip/keep trailing breaks match the YAML reference for that subset.
 
-`skill_parse` returns name, description, full content, and content length. The bounded parser does not support general YAML constructs such as anchors, escapes, or flow maps. It normalizes CRLF in the parsed description while retaining the original full-content bytes. Validation checks structure and metadata; passing it does not prove task quality.
+`skill_parse` returns name, description, full content, and content length. It reads the YAML as OpenCode does. When OpenCode cannot load the frontmatter, it reads the name and description on their own where possible. It normalizes CRLF in the parsed description while retaining the original full-content bytes. Validation checks structure and metadata; passing it does not prove task quality.
 
 ## Review task outputs
 

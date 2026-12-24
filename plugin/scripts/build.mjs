@@ -57,7 +57,7 @@ execFileSync(
     "--outfile=dist/skill-creator.js",
     "--external=@opencode-ai/plugin",
     "--external=@opencode/plugin",
-    "--external=yaml",
+    "--external=js-yaml",
   ],
   { cwd: pluginRoot, stdio: "inherit" },
 )
@@ -74,7 +74,6 @@ writeFileSync(
       entrypoint: "skill-creator.ts",
       runtimeEntrypoint: runtimeEntry,
       sourceHash: hashPluginSources(),
-      builtAt: new Date().toISOString(),
     },
     null,
     2,

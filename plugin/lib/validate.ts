@@ -2,12 +2,14 @@
  * Skill validation — validates SKILL.md frontmatter and structure.
  *
  * Mirrors scripts/quick_validate.py for the common frontmatter checks.
- * Parses YAML to read the nested OpenCode metadata override.
+ * Checks the values that OpenCode reads from the YAML.
  */
 
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"
-import { parse } from "yaml"
+import { inspect } from "util"
+
+import { isRecord, readFrontmatter } from "./frontmatter"
 
 export interface ValidationResult {
   valid: boolean
@@ -41,72 +43,17 @@ const BOOLEAN_LIKE_VALUES = new Set([
   "0",
 ])
 
-// Intentionally simple first/last-char check — this validator is a lint
-// heuristic for common frontmatter mistakes, not a full YAML parser.
-function isQuotedValue(value: string): boolean {
-  return (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  )
+/** Whether OpenCode's `booleanValue` reads this parsed YAML value as true or false. */
+function isBooleanLike(value: unknown): boolean {
+  if (typeof value === "string") return BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase())
+  return typeof value === "boolean" || value === 0 || value === 1
 }
 
-function isBlockScalarMarker(value: string): boolean {
-  // header allows indentation (1-9) and chomping (+/-) indicators in either order
-  return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)
-}
-
-/**
- * Text of a one-line YAML scalar as a YAML parser reads it, for the simple
- * forms this validator handles: a quoted value is the text between its quotes
- * (followed by nothing or a comment), and a plain value drops a trailing
- * ` # comment`. Returns undefined when the quoting is not valid YAML.
- */
-function scalarText(raw: string): string | undefined {
-  const quote = raw[0]
-  if (quote === '"' || quote === "'") {
-    const end = raw.indexOf(quote, 1)
-    if (end === -1) return undefined
-    const after = raw.slice(end + 1)
-    if (after.trim() !== "" && !/^\s+#/.test(after)) return undefined
-    return raw.slice(1, end)
-  }
-  return raw.replace(/\s+#.*$/, "")
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function validateMetadataAutoinvoke(frontmatterText: string): ValidationResult | undefined {
-  let frontmatter: unknown
-  try {
-    frontmatter = parse(frontmatterText, {
-      version: "1.1",
-      // Match the host's numeric forms without resolving y/n as booleans.
-      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
-      logLevel: "silent",
-    })
-  } catch {
-    // The existing validator owns diagnostics for malformed frontmatter.
-    return undefined
-  }
-
-  const key = "opencode/autoinvoke"
-  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata)) return undefined
-  if (!Object.hasOwn(frontmatter.metadata, key)) return undefined
-
-  const value = frontmatter.metadata[key]
-  if (
-    typeof value === "boolean" ||
-    value === 0 ||
-    value === 1 ||
-    (typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
-  ) return undefined
-
+function invalidBoolean(field: string, value: unknown): ValidationResult {
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : inspect(value)
   return {
     valid: false,
-    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0).",
+    message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
   }
 }
 
@@ -138,73 +85,30 @@ export function validateSkill(skillPath: string): ValidationResult {
     return { valid: false, message: "Invalid frontmatter format" }
   }
 
-  const frontmatterText = match[1]
+  const { data, broken, error } = readFrontmatter(match[1])
 
-  // Parse frontmatter into key-value pairs (simple line-based parsing)
-  const frontmatter: Record<string, string> = {}
-  const rawValues: Record<string, string> = {}
-  let currentKey = ""
-  let currentValue = ""
-  let inMultiline = false
-
-  const frontmatterLines = frontmatterText.split("\n")
-  for (const [index, line] of frontmatterLines.entries()) {
-    if (inMultiline) {
-      if (line.startsWith("  ") || line.startsWith("\t")) {
-        currentValue += " " + line.trim()
-        continue
-      } else {
-        frontmatter[currentKey] = currentValue.trim()
-        inMultiline = false
-      }
-    }
-
-    const kvMatch = line.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/)
-    if (kvMatch) {
-      currentKey = kvMatch[1]
-      const value = kvMatch[2].trim()
-      rawValues[currentKey] = value
-
-      if (
-        value &&
-        !isQuotedValue(value) &&
-        !isBlockScalarMarker(value) &&
-        (/:[ \t]/.test(value) || value.endsWith(":"))
-      ) {
-        return {
-          valid: false,
-          // +2: frontmatter starts on file line 2, after the opening ---
-          message: `Invalid frontmatter value for '${currentKey}' on line ${index + 2}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${currentKey}: "your text here").`,
-        }
-      }
-
-      if (isBlockScalarMarker(value)) {
-        currentValue = ""
-        inMultiline = true
-      } else if (
-        currentKey === "metadata" &&
-        (value === "" || value === "{}")
-      ) {
-        // metadata is a map — accept it as present
-        frontmatter[currentKey] = value
-      } else {
-        frontmatter[currentKey] = value.replace(/^['"]|['"]$/g, "")
-      }
-    } else if (line.match(/^\s+\w+\s*:/)) {
-      // Nested key under metadata — skip but ensure parent key is present
-      if (!frontmatter["metadata"]) {
-        frontmatter["metadata"] = "(map)"
-      }
+  // OpenCode repairs some of these values, but they are not valid YAML
+  const colon = broken.find(
+    ({ key, value }) => /^[a-z]/.test(key) && (/:[ \t]/.test(value) || value.endsWith(":")),
+  )
+  if (colon) {
+    return {
+      valid: false,
+      message: `Invalid frontmatter value for '${colon.key}' on line ${colon.line}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${colon.key}: "your text here").`,
     }
   }
-
-  if (inMultiline && currentKey) {
-    frontmatter[currentKey] = currentValue.trim()
+  if (error) {
+    const { entry, reason } = error
+    const place = entry?.key ? `value for '${entry.key}' on line ${entry.line}` : "frontmatter"
+    return {
+      valid: false,
+      message: `Invalid ${place}: not valid YAML (${reason}). The runtime will drop this skill. Hint: quote values that contain special characters.`,
+    }
   }
 
   // Check for unexpected properties
-  const unexpectedKeys = Object.keys(frontmatter).filter(
-    (k) => !ALLOWED_PROPERTIES.has(k)
+  const unexpectedKeys = Object.keys(data).filter(
+    (k) => /^[a-z][a-z0-9_-]*$/.test(k) && !ALLOWED_PROPERTIES.has(k)
   )
   if (unexpectedKeys.length > 0) {
     return {
@@ -214,81 +118,78 @@ export function validateSkill(skillPath: string): ValidationResult {
   }
 
   // Check required fields
-  if (!frontmatter["name"]) {
-    return { valid: false, message: "Missing 'name' in frontmatter" }
+  const text: Record<string, string> = {}
+  for (const key of ["name", "description"]) {
+    const value = data[key] ?? ""
+    if (typeof value !== "string") {
+      return {
+        valid: false,
+        message: `Invalid value for '${key}': the runtime needs text and will drop this skill. Hint: quote the value (e.g. ${key}: "your text here").`,
+      }
+    }
+    text[key] = value.trim()
+    if (!text[key]) return { valid: false, message: `Missing '${key}' in frontmatter` }
   }
-  if (!frontmatter["description"]) {
-    return { valid: false, message: "Missing 'description' in frontmatter" }
-  }
+  const { name, description } = text
 
   // Validate name
-  const name = frontmatter["name"].trim()
-  if (name) {
-    if (!/^[a-z0-9-]+$/.test(name)) {
-      return {
-        valid: false,
-        message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`,
-      }
+  if (!/^[a-z0-9-]+$/.test(name)) {
+    return {
+      valid: false,
+      message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`,
     }
-    if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
-      return {
-        valid: false,
-        message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`,
-      }
+  }
+  if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
+    return {
+      valid: false,
+      message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`,
     }
-    if (name.length > 64) {
-      return {
-        valid: false,
-        message: `Name is too long (${name.length} characters). Maximum is 64 characters.`,
-      }
+  }
+  if (name.length > 64) {
+    return {
+      valid: false,
+      message: `Name is too long (${name.length} characters). Maximum is 64 characters.`,
     }
   }
 
   // Validate description
-  const description = frontmatter["description"].trim()
-  if (description) {
-    if (description.includes("<") || description.includes(">")) {
-      return {
-        valid: false,
-        message: "Description cannot contain angle brackets (< or >)",
-      }
+  if (description.includes("<") || description.includes(">")) {
+    return {
+      valid: false,
+      message: "Description cannot contain angle brackets (< or >)",
     }
-    if (description.length > 1024) {
-      return {
-        valid: false,
-        message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`,
-      }
+  }
+  if (description.length > 1024) {
+    return {
+      valid: false,
+      message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`,
     }
   }
 
   // Validate compatibility (optional)
-  const compatibility = frontmatter["compatibility"]
-  if (compatibility) {
-    if (compatibility.length > 500) {
-      return {
-        valid: false,
-        message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`,
-      }
+  const { compatibility } = data
+  if (typeof compatibility === "string" && compatibility.trim().length > 500) {
+    return {
+      valid: false,
+      message: `Compatibility is too long (${compatibility.trim().length} characters). Maximum is 500 characters.`,
     }
   }
 
-  // Validate disable-model-invocation (optional) from its raw text, so quotes
-  // and a trailing comment are read the way OpenCode's YAML parser reads them.
-  const rawDisableModelInvocation = rawValues["disable-model-invocation"]
-  if (rawDisableModelInvocation !== undefined) {
-    const text = isBlockScalarMarker(rawDisableModelInvocation)
-      ? frontmatter["disable-model-invocation"]
-      : scalarText(rawDisableModelInvocation)
-    if (
-      text === undefined ||
-      !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())
-    ) {
-      return {
-        valid: false,
-        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
-      }
-    }
+  // Validate the optional boolean fields
+  const disableKey = "disable-model-invocation"
+  if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
+    return invalidBoolean(disableKey, data[disableKey])
   }
 
-  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" }
+  const autoinvokeKey = "opencode/autoinvoke"
+  const { metadata } = data
+  if (
+    isRecord(metadata) &&
+    Object.hasOwn(metadata, autoinvokeKey) &&
+    !isBooleanLike(metadata[autoinvokeKey])
+  ) {
+    return invalidBoolean(`metadata.${autoinvokeKey}`, metadata[autoinvokeKey])
+  }
+
+  return { valid: true, message: "Skill is valid!" }
 }
