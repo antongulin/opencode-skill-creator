@@ -553,18 +553,44 @@ test("a block description is read with one-space indentation and past blank line
   }
 })
 
-test("malformed metadata fails validation", () => {
-  for (const metadata of [
-    `opencode/autoinvoke: "false" extra`,
-    "opencode/autoinvoke: *missing",
-    "opencode/autoinvoke: false\n  note: [PDF] files",
+test("frontmatter that OpenCode cannot load fails, with the field and line", () => {
+  for (const [entries, expected] of [
+    [`metadata:\n  opencode/autoinvoke: "false" extra`, "value for 'metadata' on line 4: not valid YAML"],
+    ["metadata:\n  opencode/autoinvoke: *missing", "value for 'metadata' on line 4: not valid YAML"],
+    ["metadata:\n  opencode/autoinvoke: false\n  note: [PDF] files", "value for 'metadata' on line 4: not valid YAML"],
+    ["compatibility: >-\n  Node 18\nlicense: *MIT", "value for 'license' on line 6: not valid YAML"],
+    ["license: MIT\nlicense: ISC", "Invalid frontmatter: not valid YAML (duplicated mapping key)"],
   ]) {
     withSkill(
-      `name: pdf-reader
-description: Use for PDF files, reading and extracting.
-metadata:
-  ${metadata}`,
-      (skillPath) => expect(validateSkill(skillPath).message).toContain("Invalid YAML in 'metadata'"),
+      `name: pdf-reader\ndescription: Use for PDF files, reading and extracting.\n${entries}`,
+      (skillPath) => expect(validateSkill(skillPath).message).toContain(expected),
+    )
+  }
+})
+
+test("a name or description that OpenCode does not read as text fails", () => {
+  for (const [frontmatter, key] of [
+    ["name: pdf-reader\ndescription: [TODO: Complete explanation of what the skill does.]", "description"],
+    ["name: pdf-reader\ndescription: {Use for: PDF files}", "description"],
+    ["name: pdf-reader\ndescription: 2026", "description"],
+    ["name: true\ndescription: Use for PDF files.", "name"],
+  ]) {
+    withSkill(frontmatter, (skillPath) =>
+      expect(validateSkill(skillPath).message).toContain(`Invalid value for '${key}': the runtime needs text`),
+    )
+  }
+})
+
+test("a value that OpenCode repairs does not change how other fields are read", () => {
+  for (const [entries, message] of [
+    [`allowed-tools: [Read, "Bash(git: *)"] # note: x`, "Skill is valid!"],
+    [`metadata: {\n  "a": "b: c"\n}`, "Skill is valid!"],
+    ["disable-model-invocation: 0x1", "Skill is valid!"],
+    ["metadata:\n  note: *missing", "value for 'metadata' on line 4: not valid YAML"],
+    ["compatibility: Needs git: 2.40", "Invalid frontmatter value for 'compatibility' on line 4"],
+  ]) {
+    withSkill(`name: pdf-reader\ndescription: [PDF] Use it for "a [b] c" files.\n${entries}`, (skillPath) =>
+      expect(validateSkill(skillPath).message).toContain(message),
     )
   }
 })

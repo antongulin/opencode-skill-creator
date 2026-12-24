@@ -1017,8 +1017,8 @@ test("rebuilt dist externalizes the SDK packages instead of inlining them", () =
   assert.match(source, /from "@opencode-ai\/plugin"/)
 })
 
-// `yaml` is also a transitive dev dependency, so the workspace would still
-// resolve it after it left `dependencies`, while the published plugin would not load.
+// The workspace can still resolve an undeclared package through its dev
+// dependencies, while the published plugin would not load.
 test("every package the bundle imports is declared for installs", () => {
   const source = readFileSync(distEntryPath, "utf-8")
   const manifest = JSON.parse(readFileSync(packageJsonPath, "utf-8"))
@@ -1028,7 +1028,7 @@ test("every package the bundle imports is declared for installs", () => {
     .filter((name) => !isBuiltin(name))
     .map((name) => name.split("/").slice(0, name.startsWith("@") ? 2 : 1).join("/"))
 
-  assert.ok(imported.includes("yaml"))
+  assert.ok(imported.includes("js-yaml"))
   assert.deepEqual(imported.filter((name) => !(name in declared)), [])
 })
 
@@ -1043,7 +1043,7 @@ test("build script uses the correct bun external flag form", () => {
   assert.doesNotMatch(source, /--external:/)
   assert.match(source, /--external=@opencode-ai\/plugin/)
   assert.match(source, /--external=@opencode\/plugin/)
-  assert.match(source, /--external=yaml/)
+  assert.match(source, /--external=js-yaml/)
 })
 
 // ---------------------------------------------------------------------------
