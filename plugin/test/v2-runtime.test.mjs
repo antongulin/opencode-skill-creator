@@ -317,6 +317,7 @@ test(
     const fake = `#!/usr/bin/env node
 const fs = require("fs")
 const path = require("path")
+if (process.argv.includes("--help")) process.exit(0)
 const cwd = process.cwd()
 let cleanName = "unknown"
 try {

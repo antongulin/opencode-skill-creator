@@ -32,6 +32,7 @@ import {
   type EvalResultItem,
   type SkillEnumerator,
 } from "../lib/run-eval"
+import { improveDescription } from "../lib/improve-description"
 
 const baseResult = (overrides: Partial<EvalResultItem>): EvalResultItem => ({
   query: "query",
@@ -120,7 +121,6 @@ test("buildOpenCodeRunCommand uses the build agent by default", () => {
   expect(buildOpenCodeRunCommand("Create a skill", {})).toEqual([
     "opencode",
     "run",
-    "--archived",
     "--format",
     "json",
     "--agent",
@@ -129,11 +129,12 @@ test("buildOpenCodeRunCommand uses the build agent by default", () => {
   ])
 })
 
-test("buildOpenCodeRunCommand accepts a custom agent and model", () => {
+test("buildOpenCodeRunCommand accepts a custom agent, model and archived sessions", () => {
   expect(
     buildOpenCodeRunCommand("Create a skill", {
       agent: "custom-agent",
       model: "openai/gpt-5.5",
+      archived: true,
     }),
   ).toEqual([
     "opencode",
@@ -1073,6 +1074,9 @@ function makeEvalHarness(): EvalHarness {
   //   noFinalNewline - omit the trailing newline so the final-buffer path runs
   //   markerFile - write this pid to the file at startup so the test can
   //                observe/await a running child before aborting it
+  //   archivedFlag - this version has `run --archived` (default: rejects it)
+  //   helpExitCode - exit code of `run --help` (default 0)
+  //   helpLog    - append one line per `run --help` call
   //   startLog   - append `{pid,cwd}` (one JSON line per start) so a test can
   //                count started jobs and later verify their temp roots are gone
   const fake = `#!/usr/bin/env node
@@ -1080,6 +1084,17 @@ const fs = require("fs")
 const path = require("path")
 const scenario = JSON.parse(fs.readFileSync(process.env.SKC_EVAL_SCENARIO, "utf-8"))
 const cwd = process.cwd()
+// \`opencode run --help\` and flag parsing: like the real CLI, a version that
+// does not list --archived in its help rejects the flag.
+if (process.argv.includes("--help")) {
+  if (scenario.helpLog) fs.appendFileSync(scenario.helpLog, "help\\n")
+  if (scenario.archivedFlag) process.stdout.write("  --archived    Create the session archived\\n")
+  process.exit(scenario.helpExitCode ?? 0)
+}
+if (process.argv.includes("--archived") && !scenario.archivedFlag) {
+  process.stderr.write("Unrecognized flag: --archived in command opencode run\\n")
+  process.exit(1)
+}
 if (scenario.startLog) fs.appendFileSync(scenario.startLog, JSON.stringify({ pid: process.pid, cwd }) + "\\n")
 let cleanName = "unknown"
 try {
@@ -1267,7 +1282,6 @@ test("runEval passes agent/model flags and isolates the child PWD to the eval ro
     const argv = JSON.parse(readFileSync(argvFile, "utf-8"))
     expect(argv).toEqual([
       "run",
-      "--archived",
       "--format",
       "json",
       "--agent",
@@ -1288,6 +1302,123 @@ test("runEval passes agent/model flags and isolates the child PWD to the eval ro
     expect(env.cwd).not.toBe(realpathSync(harness.projectRoot))
   } finally {
     harness.cleanup()
+  }
+})
+
+// `run --archived` exists only in OpenCode V2.2.6+. Older versions reject it, so
+// passing it unchecked fails every run on a supported version.
+test("runEval archives its sessions when opencode has the flag, and checks once", async () => {
+  const harness = makeEvalHarness()
+  const argvFile = join(harness.root, "argv.json")
+  const helpLog = join(harness.root, "help.log")
+  try {
+    const output = await runEvalWithScenario(
+      harness,
+      { lines: [triggerLine("read")], argvFile, helpLog, archivedFlag: true, exitCode: 0 },
+      {
+        evalSet: [
+          { query: "one", should_trigger: true },
+          { query: "two", should_trigger: true },
+        ],
+        runsPerQuery: 2,
+      },
+    )
+
+    expect(JSON.parse(readFileSync(argvFile, "utf-8")).slice(0, 2)).toEqual(["run", "--archived"])
+    expect(output.summary.run_errors).toBe(0)
+    expect(output.summary.passed).toBe(2)
+    expect(readFileSync(helpLog, "utf-8")).toBe("help\n")
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test("runEval still works on an opencode without the archived flag", async () => {
+  const harness = makeEvalHarness()
+  const argvFile = join(harness.root, "argv.json")
+  try {
+    const output = await runEvalWithScenario(
+      harness,
+      { lines: [triggerLine("read")], argvFile, exitCode: 0 },
+      { evalSet: [{ query: "old version", should_trigger: true }] },
+    )
+
+    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).not.toContain("--archived")
+    expect(output.summary.run_errors).toBe(0)
+    expect(output.results[0].triggers).toBe(1)
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test("a failed archived-flag check leaves the flag out and is not remembered", async () => {
+  const harness = makeEvalHarness()
+  const argvFile = join(harness.root, "argv.json")
+  const evalSet = [{ query: "flaky check", should_trigger: true }]
+  const scenario = { lines: [triggerLine("read")], argvFile, archivedFlag: true, exitCode: 0 }
+  try {
+    const failed = await runEvalWithScenario(harness, { ...scenario, helpExitCode: 1 }, { evalSet })
+    expect(failed.summary.run_errors).toBe(0)
+    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).not.toContain("--archived")
+
+    await runEvalWithScenario(harness, scenario, { evalSet })
+    expect(JSON.parse(readFileSync(argvFile, "utf-8"))).toContain("--archived")
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test("improveDescription archives its session only when opencode has the flag", async () => {
+  for (const archivedFlag of [true, false]) {
+    const harness = makeEvalHarness()
+    const argvFile = join(harness.root, "argv.json")
+    const previousPath = process.env.PATH
+    const previousScenario = process.env.SKC_EVAL_SCENARIO
+    writeFileSync(
+      harness.scenarioPath,
+      JSON.stringify({
+        lines: [
+          JSON.stringify({
+            type: "text",
+            part: { text: "<new_description>Better text.</new_description>" },
+          }),
+        ],
+        argvFile,
+        archivedFlag,
+      }),
+    )
+    process.env.PATH = `${harness.binDir}:${previousPath ?? ""}`
+    process.env.SKC_EVAL_SCENARIO = harness.scenarioPath
+    try {
+      const description = await improveDescription({
+        skillName: "demo-skill",
+        skillContent: "content",
+        currentDescription: "Old text.",
+        evalResults: {
+          skill_name: "demo-skill",
+          description: "Old text.",
+          results: [],
+          warnings: [],
+          summary: { total: 0, passed: 0, failed: 0, run_errors: 0, queries_with_errors: 0 },
+        },
+        history: [],
+        model: undefined,
+        projectRoot: harness.projectRoot,
+      })
+
+      expect(description).toBe("Better text.")
+      const argv = JSON.parse(readFileSync(argvFile, "utf-8"))
+      expect({ archivedFlag, passed: argv.includes("--archived") }).toEqual({
+        archivedFlag,
+        passed: archivedFlag,
+      })
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      if (previousScenario === undefined) delete process.env.SKC_EVAL_SCENARIO
+      else process.env.SKC_EVAL_SCENARIO = previousScenario
+      harness.cleanup()
+    }
   }
 })
 
