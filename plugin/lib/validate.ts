@@ -92,9 +92,9 @@ function parseFrontmatter(
  */
 function readField(
   frontmatterText: string,
+  { data, hasErrors }: ReturnType<typeof parseFrontmatter>,
   key: string,
 ): { value: unknown; malformed?: string } | undefined {
-  const { data, hasErrors } = parseFrontmatter(frontmatterText)
   if (!hasErrors) return Object.hasOwn(data, key) ? { value: data[key] } : undefined
   const entry = frontmatterText.match(
     new RegExp(`^(["']?)${key}\\1[ \\t]*:(.*(?:\\n(?:[ \\t].*)?)*)`, "m"),
@@ -134,6 +134,8 @@ export function validateSkill(skillPath: string): ValidationResult {
 
   const frontmatterText = match[1]
 
+  const parsed = parseFrontmatter(frontmatterText)
+
   // Parse frontmatter into key-value pairs (simple line-based parsing)
   const frontmatter: Record<string, string> = {}
   let currentKey = ""
@@ -158,6 +160,7 @@ export function validateSkill(skillPath: string): ValidationResult {
       const value = kvMatch[2].trim()
 
       if (
+        parsed.hasErrors &&
         scalarText(value) === undefined &&
         !BLOCK_SCALAR_HEADER_RE.test(value) &&
         (/:[ \t]/.test(value) || value.endsWith(":"))
@@ -191,6 +194,14 @@ export function validateSkill(skillPath: string): ValidationResult {
 
   if (inMultiline && currentKey) {
     frontmatter[currentKey] = currentValue.trim()
+  }
+
+  // Clean YAML gives the exact text, also of values that wrap over several lines
+  if (!parsed.hasErrors) {
+    for (const key of Object.keys(frontmatter)) {
+      const value = parsed.data[key]
+      if (typeof value === "string") frontmatter[key] = value
+    }
   }
 
   // Check for unexpected properties
@@ -265,17 +276,17 @@ export function validateSkill(skillPath: string): ValidationResult {
 
   // Validate the optional boolean fields as OpenCode reads them
   const disableKey = "disable-model-invocation"
-  const disable = readField(frontmatterText, disableKey)
+  const disable = readField(frontmatterText, parsed, disableKey)
   if (disable && (disable.malformed !== undefined || !isBooleanLike(disable.value))) {
     return invalidBoolean(disableKey, disable.malformed ?? disable.value)
   }
 
   const autoinvokeKey = "opencode/autoinvoke"
-  const metadataField = readField(frontmatterText, "metadata")
+  const metadataField = readField(frontmatterText, parsed, "metadata")
   if (metadataField?.malformed !== undefined) {
     return {
       valid: false,
-      message: "Invalid YAML in 'metadata'. OpenCode cannot load a skill with malformed metadata. Quote values that contain special characters.",
+      message: "Invalid YAML in 'metadata'. OpenCode may not load this skill. Quote values that contain special characters.",
     }
   }
   const metadata = metadataField?.value

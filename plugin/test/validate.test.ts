@@ -568,3 +568,31 @@ metadata:
     )
   }
 })
+
+test("wrapped quotes, lists and maps that contain ': ' pass when the YAML is valid", () => {
+  for (const frontmatter of [
+    "description: 'Use when: the user asks about PDF files, or\n  needs to merge them.'",
+    "description: Use for PDF files.\nallowed-tools: [Read, Write] # note: x",
+    `description: Use for PDF files.\nallowed-tools: [Read, "Bash(git: *)"]`,
+    "description: Use for PDF files.\nmetadata: {} # note: x",
+  ]) {
+    withSkill(`name: pdf-reader\n${frontmatter}`, (skillPath) =>
+      expect(validateSkill(skillPath).message).toBe("Skill is valid!"),
+    )
+  }
+})
+
+test("description checks read the whole wrapped or folded text", () => {
+  const paragraph = "a".repeat(200)
+  const folded = (lines: string[]) => `description: >\n${lines.map((line) => `  ${line}`).join("\n\n")}`
+  for (const [frontmatter, message] of [
+    ["description: Use for PDF files,\n  not for <b>.", "Description cannot contain angle brackets (< or >)"],
+    // Five paragraphs and four breaks: 1024 characters.
+    [folded([...Array(4).fill(paragraph), "a".repeat(220)]), "Skill is valid!"],
+    [folded([...Array(4).fill(paragraph), "a".repeat(221)]), "Description is too long (1025 characters). Maximum is 1024 characters."],
+  ]) {
+    withSkill(`name: pdf-reader\n${frontmatter}`, (skillPath) =>
+      expect(validateSkill(skillPath).message).toBe(message),
+    )
+  }
+})

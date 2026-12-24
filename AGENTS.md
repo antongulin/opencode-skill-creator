@@ -127,8 +127,9 @@ When the user requests a durable behavior change, record it here or in the relev
   blank-only block's blank lines). It is **not** a general YAML parser (no
   anchors, flow maps). CRLF is normalized in the description value only;
   `fullContent` bytes are unchanged.
-- `scalarText` (`plugin/lib/utils.ts`) is the only reader for quotes and trailing
-  comments in one-line frontmatter values; `parseSkillMd` and `validateSkill` share it.
+- `scalarText` (`plugin/lib/utils.ts`) is the only line-based reader for quotes, trailing
+  comments and wrapped lines in frontmatter values; `parseSkillMd` and `validateSkill` share
+  it. `validateSkill` relies on it only where the frontmatter is not valid YAML.
   `validateSkill` reads `disable-model-invocation` and `metadata.opencode/autoinvoke` from
   the parsed YAML and accepts the values OpenCode's `booleanValue` accepts. The `yaml`
   package only throws on malformed input when `logLevel` is not `"silent"`.

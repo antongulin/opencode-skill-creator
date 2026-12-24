@@ -2,8 +2,8 @@
  * Shared utilities for skill-creator plugin.
  *
  * Reads a bounded subset of SKILL.md frontmatter: top-level `name:` and
- * `description:` keys, where the description is either a single-line scalar or a
- * `|`/`>` block scalar with an optional chomping indicator (`+`/`-`) and an
+ * `description:` keys, where the description is either a plain or quoted scalar
+ * or a `|`/`>` block scalar with an optional chomping indicator (`+`/`-`) and an
  * optional explicit indentation digit (`1-9`), in either order. It is NOT a
  * general YAML parser — anchors, flow maps, nested maps and multi-document
  * streams are out of scope.
@@ -20,9 +20,9 @@ export interface SkillMeta {
 }
 
 /**
- * Text of a one-line YAML scalar as a YAML parser reads it: without its quotes
- * and without a trailing ` # comment`. Returns undefined when the value is not
- * one valid scalar, for example broken quoting or an unquoted `: `.
+ * Text of a plain or quoted YAML scalar as a YAML parser reads it: without its
+ * quotes and without a trailing ` # comment`. Returns undefined when the value is
+ * not one valid scalar, for example broken quoting or an unquoted `: `.
  */
 export function scalarText(raw: string): string | undefined {
   try {
@@ -37,6 +37,15 @@ export function scalarText(raw: string): string | undefined {
 /** `scalarText`, or the raw value without outer quotes when it is not one valid scalar. */
 export function scalarTextOrRaw(raw: string): string {
   return scalarText(raw) ?? raw.replace(/^['"]|['"]$/g, "")
+}
+
+/** Read the value after `key:` on `lines[index]`, with the indented lines it wraps onto. */
+function readScalar(key: string, lines: string[], index: number): string {
+  const value = lines[index].slice(key.length + 1).trim()
+  let end = index + 1
+  while (end < lines.length && /^(?:[ \t]|\r?$)/.test(lines[end])) end++
+  const wrapped = lines.slice(index + 1, end).map(stripTrailingCr)
+  return scalarText([value, ...wrapped].join("\n")) ?? scalarTextOrRaw(value)
 }
 
 /**
@@ -185,7 +194,7 @@ function parseBlockScalar(
 /**
  * Parse a SKILL.md file and return its name, description, and full content.
  *
- * `description` may be a single-line scalar or a `|`/`>` block scalar (bounded
+ * `description` may be a plain or quoted scalar or a `|`/`>` block scalar (bounded
  * header grammar above) whose chomping, blank lines and more-indented lines
  * follow the YAML reference for this subset.
  */
@@ -218,7 +227,7 @@ export function parseSkillMd(skillPath: string): SkillMeta {
     const line = frontmatterLines[i]
 
     if (line.startsWith("name:")) {
-      name = scalarTextOrRaw(line.slice("name:".length).trim())
+      name = readScalar("name", frontmatterLines, i)
     } else if (line.startsWith("description:")) {
       const value = line.slice("description:".length).trim()
 
@@ -228,7 +237,7 @@ export function parseSkillMd(skillPath: string): SkillMeta {
         i = parsed.next
         continue
       } else {
-        description = scalarTextOrRaw(value)
+        description = readScalar("description", frontmatterLines, i)
       }
     }
     i++

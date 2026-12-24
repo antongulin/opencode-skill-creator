@@ -27,6 +27,15 @@ function scalarText(raw) {
 function scalarTextOrRaw(raw) {
   return scalarText(raw) ?? raw.replace(/^['"]|['"]$/g, "");
 }
+function readScalar(key, lines, index) {
+  const value = lines[index].slice(key.length + 1).trim();
+  let end = index + 1;
+  while (end < lines.length && /^(?:[ \t]|\r?$)/.test(lines[end]))
+    end++;
+  const wrapped = lines.slice(index + 1, end).map(stripTrailingCr);
+  return scalarText([value, ...wrapped].join(`
+`)) ?? scalarTextOrRaw(value);
+}
 var BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/;
 function parseBlockScalarHeader(headerWithComment) {
   const header = headerWithComment.replace(/[ \t]+#.*$/, "");
@@ -135,7 +144,7 @@ function parseSkillMd(skillPath) {
   while (i < frontmatterLines.length) {
     const line = frontmatterLines[i];
     if (line.startsWith("name:")) {
-      name = scalarTextOrRaw(line.slice("name:".length).trim());
+      name = readScalar("name", frontmatterLines, i);
     } else if (line.startsWith("description:")) {
       const value = line.slice("description:".length).trim();
       if (BLOCK_SCALAR_HEADER_RE.test(value)) {
@@ -144,7 +153,7 @@ function parseSkillMd(skillPath) {
         i = parsed.next;
         continue;
       } else {
-        description = scalarTextOrRaw(value);
+        description = readScalar("description", frontmatterLines, i);
       }
     }
     i++;
@@ -200,8 +209,7 @@ function parseFrontmatter(frontmatterText) {
   } catch {}
   return { data: {}, hasErrors: true };
 }
-function readField(frontmatterText, key) {
-  const { data, hasErrors } = parseFrontmatter(frontmatterText);
+function readField(frontmatterText, { data, hasErrors }, key) {
   if (!hasErrors)
     return Object.hasOwn(data, key) ? { value: data[key] } : undefined;
   const entry = frontmatterText.match(new RegExp(`^(["']?)${key}\\1[ \\t]*:(.*(?:\\n(?:[ \\t].*)?)*)`, "m"));
@@ -225,6 +233,7 @@ function validateSkill(skillPath) {
     return { valid: false, message: "Invalid frontmatter format" };
   }
   const frontmatterText = match[1];
+  const parsed = parseFrontmatter(frontmatterText);
   const frontmatter = {};
   let currentKey = "";
   let currentValue = "";
@@ -245,7 +254,7 @@ function validateSkill(skillPath) {
     if (kvMatch) {
       currentKey = kvMatch[1];
       const value = kvMatch[2].trim();
-      if (scalarText(value) === undefined && !BLOCK_SCALAR_HEADER_RE.test(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
+      if (parsed.hasErrors && scalarText(value) === undefined && !BLOCK_SCALAR_HEADER_RE.test(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
         return {
           valid: false,
           message: `Invalid frontmatter value for '${currentKey}' on line ${index + 2}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${currentKey}: "your text here").`
@@ -267,6 +276,13 @@ function validateSkill(skillPath) {
   }
   if (inMultiline && currentKey) {
     frontmatter[currentKey] = currentValue.trim();
+  }
+  if (!parsed.hasErrors) {
+    for (const key of Object.keys(frontmatter)) {
+      const value = parsed.data[key];
+      if (typeof value === "string")
+        frontmatter[key] = value;
+    }
   }
   const unexpectedKeys = Object.keys(frontmatter).filter((k) => !ALLOWED_PROPERTIES.has(k));
   if (unexpectedKeys.length > 0) {
@@ -327,16 +343,16 @@ function validateSkill(skillPath) {
     }
   }
   const disableKey = "disable-model-invocation";
-  const disable = readField(frontmatterText, disableKey);
+  const disable = readField(frontmatterText, parsed, disableKey);
   if (disable && (disable.malformed !== undefined || !isBooleanLike(disable.value))) {
     return invalidBoolean(disableKey, disable.malformed ?? disable.value);
   }
   const autoinvokeKey = "opencode/autoinvoke";
-  const metadataField = readField(frontmatterText, "metadata");
+  const metadataField = readField(frontmatterText, parsed, "metadata");
   if (metadataField?.malformed !== undefined) {
     return {
       valid: false,
-      message: "Invalid YAML in 'metadata'. OpenCode cannot load a skill with malformed metadata. Quote values that contain special characters."
+      message: "Invalid YAML in 'metadata'. OpenCode may not load this skill. Quote values that contain special characters."
     };
   }
   const metadata = metadataField?.value;

@@ -287,3 +287,18 @@ test("a comment after a block scalar header does not change the block", () => {
     (dir) => expect(parseSkillMd(dir).description).toBe("first\nsecond"),
   )
 })
+
+test("a description that wraps over several lines is read in full", () => {
+  for (const [lines, description] of [
+    [["description: 'Use when: the user asks about PDF files, or", "  needs to merge them.'"], "Use when: the user asks about PDF files, or needs to merge them."],
+    [["description: Use for PDF files", "", "  and forms. # note"], "Use for PDF files\nand forms."],
+    [["description:", "  Use for PDF files."], "Use for PDF files."],
+  ] as const) {
+    for (const end of ["", "\r"]) {
+      withSkillLines(["---", "name: demo", ...lines, "license: MIT", ...CLOSE].map((line) => line + end), (dir) => {
+        const meta = parseSkillMd(dir)
+        expect({ name: meta.name, description: meta.description }).toEqual({ name: "demo", description })
+      })
+    }
+  }
+})
