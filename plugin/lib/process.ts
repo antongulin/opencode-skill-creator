@@ -75,7 +75,8 @@ export async function supportsArchivedRun(cwd: string, signal?: AbortSignal): Pr
   } catch {
     return false
   }
-  if (result.aborted || isFailedProcess(result)) return false
+  // A null exit code means a signal ended the check, so its output says nothing.
+  if (result.aborted || result.timedOut || result.exitCode !== 0) return false
 
   // V1 prints its help to stderr, V2 to stdout.
   const supported = /--archived\b/.test(result.stdout + result.stderr)

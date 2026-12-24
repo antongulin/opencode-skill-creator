@@ -1186,7 +1186,7 @@ async function supportsArchivedRun(cwd, signal) {
   } catch {
     return false;
   }
-  if (result.aborted || isFailedProcess(result))
+  if (result.aborted || result.timedOut || result.exitCode !== 0)
     return false;
   const supported = /--archived\b/.test(result.stdout + result.stderr);
   archivedRunSupport.set(key, supported);
