@@ -452,7 +452,14 @@ ${entry}`,
 })
 
 test("malformed YAML in another field does not change how the boolean is read", () => {
-  for (const [value, valid] of [["true", true], ["maybe", false]] as const) {
+  const cases = [
+    ["true", true],
+    ["1.0", true],
+    ["\n  true", true],
+    ["maybe", false],
+    [`"true" extra`, false],
+  ] as const
+  for (const [value, valid] of cases) {
     withSkill(
       `name: pdf-reader
 description: [PDF] Use for PDF files, reading and extracting.
@@ -494,4 +501,30 @@ test("name and description checks read the value without quotes and comment", ()
   withSkill("name: pdf-reader\ndescription: | # note\n  Use for PDF files.", (skillPath) => {
     expect(validateSkill(skillPath).valid).toBe(true)
   })
+})
+
+test("a quoted disable-model-invocation key is checked too", () => {
+  for (const [value, valid] of [["true", true], ["maybe", false]] as const) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+"disable-model-invocation": ${value}`,
+      (skillPath) => expect({ value, valid: validateSkill(skillPath).valid }).toEqual({ value, valid }),
+    )
+  }
+})
+
+test("a boolean field with a list or a self-referencing value fails without throwing", () => {
+  for (const entry of [
+    "disable-model-invocation: [true]",
+    "disable-model-invocation: &a [*a]",
+    "metadata:\n  opencode/autoinvoke: &a [*a]",
+  ]) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+${entry}`,
+      (skillPath) => expect(validateSkill(skillPath).message).toContain("Invalid value for"),
+    )
+  }
 })

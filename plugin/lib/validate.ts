@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"
+import { inspect } from "util"
 import { parseDocument } from "yaml"
 
 import { BLOCK_SCALAR_HEADER_RE, scalarText, scalarTextOrRaw } from "./utils"
@@ -43,6 +44,9 @@ const BOOLEAN_LIKE_VALUES = new Set([
   "0",
 ])
 
+/** The `disable-model-invocation` entry: its key line and the indented lines below it. */
+const DISABLE_ENTRY_RE = /^(["']?)disable-model-invocation\1[ \t]*:(.*(?:\n(?:[ \t].*)?)*)/m
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -54,7 +58,7 @@ function isBooleanLike(value: unknown): boolean {
 }
 
 function invalidBoolean(field: string, value: unknown): ValidationResult {
-  const text = typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value)
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : inspect(value)
   return {
     valid: false,
     message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
@@ -62,7 +66,7 @@ function invalidBoolean(field: string, value: unknown): ValidationResult {
 }
 
 /**
- * Parse the frontmatter with the YAML forms OpenCode reads. `hasErrors` marks
+ * Parse frontmatter text with the YAML forms OpenCode reads. `hasErrors` marks
  * malformed YAML, where `data` holds only what the parser could recover.
  */
 function parseFrontmatter(
@@ -115,7 +119,6 @@ export function validateSkill(skillPath: string): ValidationResult {
 
   // Parse frontmatter into key-value pairs (simple line-based parsing)
   const frontmatter: Record<string, string> = {}
-  const rawValues: Record<string, string> = {}
   let currentKey = ""
   let currentValue = ""
   let inMultiline = false
@@ -136,7 +139,6 @@ export function validateSkill(skillPath: string): ValidationResult {
     if (kvMatch) {
       currentKey = kvMatch[1]
       const value = kvMatch[2].trim()
-      rawValues[currentKey] = value
 
       if (
         scalarText(value) === undefined &&
@@ -244,19 +246,18 @@ export function validateSkill(skillPath: string): ValidationResult {
     }
   }
 
-  // Validate the optional boolean fields as OpenCode reads them.
+  // Validate the optional boolean fields as OpenCode reads them. When the
+  // frontmatter is malformed, `disable-model-invocation` is parsed on its own,
+  // so an error in another field cannot change its value.
   const { data, hasErrors } = parseFrontmatter(frontmatterText)
   const disableKey = "disable-model-invocation"
-  const rawDisable = rawValues[disableKey]
-  if (rawDisable !== undefined) {
-    let value: unknown = data[disableKey]
-    // Malformed YAML elsewhere must not hide this field's own value.
-    if (hasErrors) {
-      value = BLOCK_SCALAR_HEADER_RE.test(rawDisable)
-        ? frontmatter[disableKey]
-        : (scalarText(rawDisable) ?? rawDisable)
-    }
-    if (!isBooleanLike(value)) return invalidBoolean(disableKey, value)
+  const disableEntry = hasErrors ? frontmatterText.match(DISABLE_ENTRY_RE) : null
+  if (disableEntry) {
+    const own = parseFrontmatter(disableEntry[0])
+    const value = own.hasErrors ? disableEntry[2] : own.data[disableKey]
+    if (own.hasErrors || !isBooleanLike(value)) return invalidBoolean(disableKey, value)
+  } else if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
+    return invalidBoolean(disableKey, data[disableKey])
   }
 
   const autoinvokeKey = "opencode/autoinvoke"
