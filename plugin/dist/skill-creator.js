@@ -9,6 +9,7 @@ import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as rea
 // lib/validate.ts
 import { existsSync, readFileSync as readFileSync2 } from "fs";
 import { join as join2 } from "path";
+import { inspect } from "util";
 import { parseDocument } from "yaml";
 
 // lib/utils.ts
@@ -171,6 +172,7 @@ var BOOLEAN_LIKE_VALUES = new Set([
   "off",
   "0"
 ]);
+var DISABLE_ENTRY_RE = /^(["']?)disable-model-invocation\1[ \t]*:(.*(?:\n(?:[ \t].*)?)*)/m;
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -180,7 +182,7 @@ function isBooleanLike(value) {
   return typeof value === "boolean" || value === 0 || value === 1;
 }
 function invalidBoolean(field, value) {
-  const text = typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : inspect(value);
   return {
     valid: false,
     message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
@@ -215,7 +217,6 @@ function validateSkill(skillPath) {
   }
   const frontmatterText = match[1];
   const frontmatter = {};
-  const rawValues = {};
   let currentKey = "";
   let currentValue = "";
   let inMultiline = false;
@@ -235,7 +236,6 @@ function validateSkill(skillPath) {
     if (kvMatch) {
       currentKey = kvMatch[1];
       const value = kvMatch[2].trim();
-      rawValues[currentKey] = value;
       if (scalarText(value) === undefined && !BLOCK_SCALAR_HEADER_RE.test(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
         return {
           valid: false,
@@ -319,14 +319,14 @@ function validateSkill(skillPath) {
   }
   const { data, hasErrors } = parseFrontmatter(frontmatterText);
   const disableKey = "disable-model-invocation";
-  const rawDisable = rawValues[disableKey];
-  if (rawDisable !== undefined) {
-    let value = data[disableKey];
-    if (hasErrors) {
-      value = BLOCK_SCALAR_HEADER_RE.test(rawDisable) ? frontmatter[disableKey] : scalarText(rawDisable) ?? rawDisable;
-    }
-    if (!isBooleanLike(value))
+  const disableEntry = hasErrors ? frontmatterText.match(DISABLE_ENTRY_RE) : null;
+  if (disableEntry) {
+    const own = parseFrontmatter(disableEntry[0]);
+    const value = own.hasErrors ? disableEntry[2] : own.data[disableKey];
+    if (own.hasErrors || !isBooleanLike(value))
       return invalidBoolean(disableKey, value);
+  } else if (Object.hasOwn(data, disableKey) && !isBooleanLike(data[disableKey])) {
+    return invalidBoolean(disableKey, data[disableKey]);
   }
   const autoinvokeKey = "opencode/autoinvoke";
   const { metadata } = data;
