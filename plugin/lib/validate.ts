@@ -2,12 +2,14 @@
  * Skill validation — validates SKILL.md frontmatter and structure.
  *
  * Mirrors scripts/quick_validate.py for the common frontmatter checks.
- * Parses YAML to read the nested OpenCode metadata override.
+ * Parses YAML to read the boolean fields as OpenCode does.
  */
 
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"
-import { parse } from "yaml"
+import { parseDocument } from "yaml"
+
+import { BLOCK_SCALAR_HEADER_RE, scalarText, scalarTextOrRaw } from "./utils"
 
 export interface ValidationResult {
   valid: boolean
@@ -41,73 +43,44 @@ const BOOLEAN_LIKE_VALUES = new Set([
   "0",
 ])
 
-// Intentionally simple first/last-char check — this validator is a lint
-// heuristic for common frontmatter mistakes, not a full YAML parser.
-function isQuotedValue(value: string): boolean {
-  return (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  )
-}
-
-function isBlockScalarMarker(value: string): boolean {
-  // header allows indentation (1-9) and chomping (+/-) indicators in either order
-  return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)
-}
-
-/**
- * Text of a one-line YAML scalar as a YAML parser reads it, for the simple
- * forms this validator handles: a quoted value is the text between its quotes
- * (followed by nothing or a comment), and a plain value drops a trailing
- * ` # comment`. Returns undefined when the quoting is not valid YAML.
- */
-function scalarText(raw: string): string | undefined {
-  const quote = raw[0]
-  if (quote === '"' || quote === "'") {
-    const end = raw.indexOf(quote, 1)
-    if (end === -1) return undefined
-    const after = raw.slice(end + 1)
-    if (after.trim() !== "" && !/^\s+#/.test(after)) return undefined
-    return raw.slice(1, end)
-  }
-  return raw.replace(/\s+#.*$/, "")
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function validateMetadataAutoinvoke(frontmatterText: string): ValidationResult | undefined {
-  let frontmatter: unknown
+/** Whether OpenCode's `booleanValue` reads this parsed YAML value as true or false. */
+function isBooleanLike(value: unknown): boolean {
+  if (typeof value === "string") return BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase())
+  return typeof value === "boolean" || value === 0 || value === 1
+}
+
+function invalidBoolean(field: string, value: unknown): ValidationResult {
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value)
+  return {
+    valid: false,
+    message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
+  }
+}
+
+/**
+ * Parse the frontmatter with the YAML forms OpenCode reads. `hasErrors` marks
+ * malformed YAML, where `data` holds only what the parser could recover.
+ */
+function parseFrontmatter(
+  frontmatterText: string,
+): { data: Record<string, unknown>; hasErrors: boolean } {
   try {
-    frontmatter = parse(frontmatterText, {
+    const doc = parseDocument(frontmatterText, {
       version: "1.1",
       // Match the host's numeric forms without resolving y/n as booleans.
       customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
       logLevel: "silent",
     })
+    const data: unknown = doc.toJS()
+    if (isRecord(data)) return { data, hasErrors: doc.errors.length > 0 }
   } catch {
-    // The existing validator owns diagnostics for malformed frontmatter.
-    return undefined
+    // An unresolved alias throws; the line-based checks still apply.
   }
-
-  const key = "opencode/autoinvoke"
-  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata)) return undefined
-  if (!Object.hasOwn(frontmatter.metadata, key)) return undefined
-
-  const value = frontmatter.metadata[key]
-  if (
-    typeof value === "boolean" ||
-    value === 0 ||
-    value === 1 ||
-    (typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
-  ) return undefined
-
-  return {
-    valid: false,
-    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0).",
-  }
+  return { data: {}, hasErrors: true }
 }
 
 /**
@@ -166,9 +139,8 @@ export function validateSkill(skillPath: string): ValidationResult {
       rawValues[currentKey] = value
 
       if (
-        value &&
-        !isQuotedValue(value) &&
-        !isBlockScalarMarker(value) &&
+        scalarText(value) === undefined &&
+        !BLOCK_SCALAR_HEADER_RE.test(value) &&
         (/:[ \t]/.test(value) || value.endsWith(":"))
       ) {
         return {
@@ -178,7 +150,7 @@ export function validateSkill(skillPath: string): ValidationResult {
         }
       }
 
-      if (isBlockScalarMarker(value)) {
+      if (BLOCK_SCALAR_HEADER_RE.test(value)) {
         currentValue = ""
         inMultiline = true
       } else if (
@@ -188,7 +160,7 @@ export function validateSkill(skillPath: string): ValidationResult {
         // metadata is a map — accept it as present
         frontmatter[currentKey] = value
       } else {
-        frontmatter[currentKey] = value.replace(/^['"]|['"]$/g, "")
+        frontmatter[currentKey] = scalarTextOrRaw(value)
       }
     } else if (line.match(/^\s+\w+\s*:/)) {
       // Nested key under metadata — skip but ensure parent key is present
@@ -272,23 +244,30 @@ export function validateSkill(skillPath: string): ValidationResult {
     }
   }
 
-  // Validate disable-model-invocation (optional) from its raw text, so quotes
-  // and a trailing comment are read the way OpenCode's YAML parser reads them.
-  const rawDisableModelInvocation = rawValues["disable-model-invocation"]
-  if (rawDisableModelInvocation !== undefined) {
-    const text = isBlockScalarMarker(rawDisableModelInvocation)
-      ? frontmatter["disable-model-invocation"]
-      : scalarText(rawDisableModelInvocation)
-    if (
-      text === undefined ||
-      !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())
-    ) {
-      return {
-        valid: false,
-        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`,
-      }
+  // Validate the optional boolean fields as OpenCode reads them.
+  const { data, hasErrors } = parseFrontmatter(frontmatterText)
+  const disableKey = "disable-model-invocation"
+  const rawDisable = rawValues[disableKey]
+  if (rawDisable !== undefined) {
+    let value: unknown = data[disableKey]
+    // Malformed YAML elsewhere must not hide this field's own value.
+    if (hasErrors) {
+      value = BLOCK_SCALAR_HEADER_RE.test(rawDisable)
+        ? frontmatter[disableKey]
+        : (scalarText(rawDisable) ?? rawDisable)
     }
+    if (!isBooleanLike(value)) return invalidBoolean(disableKey, value)
   }
 
-  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" }
+  const autoinvokeKey = "opencode/autoinvoke"
+  const { metadata } = data
+  if (
+    isRecord(metadata) &&
+    Object.hasOwn(metadata, autoinvokeKey) &&
+    !isBooleanLike(metadata[autoinvokeKey])
+  ) {
+    return invalidBoolean(`metadata.${autoinvokeKey}`, metadata[autoinvokeKey])
+  }
+
+  return { valid: true, message: "Skill is valid!" }
 }

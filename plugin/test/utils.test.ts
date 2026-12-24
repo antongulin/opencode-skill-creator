@@ -265,3 +265,25 @@ test("a description value that is not a block scalar header is not treated as on
     expect(parseSkillMd(p).description).toBe("a | b")
   })
 })
+
+test("one-line values are read without quotes, escapes or a trailing comment", () => {
+  const cases = [
+    ["name: demo # note: x", `description: "Say \\"hi\\": now" # note`, "demo", `Say "hi": now`],
+    [`name: "demo"`, "description: 'It''s for C# code'", "demo", "It's for C# code"],
+    // Not one valid scalar: keep the raw text.
+    ["name: demo", "description: [PDF] Use for files", "demo", "[PDF] Use for files"],
+  ]
+  for (const [nameLine, descriptionLine, name, description] of cases) {
+    withSkillLines(["---", nameLine, descriptionLine, ...CLOSE], (dir) => {
+      const meta = parseSkillMd(dir)
+      expect({ name: meta.name, description: meta.description }).toEqual({ name, description })
+    })
+  }
+})
+
+test("a comment after a block scalar header does not change the block", () => {
+  withSkillLines(
+    ["---", "name: demo", "description: |- # 2 lines + notes", "  first", "  second", ...CLOSE],
+    (dir) => expect(parseSkillMd(dir).description).toBe("first\nsecond"),
+  )
+})

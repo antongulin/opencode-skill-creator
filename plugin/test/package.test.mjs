@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { isBuiltin } from "node:module"
 import { createConnection } from "node:net"
 import {
   chmodSync,
@@ -899,8 +900,6 @@ test("compiled artifact manifest matches current TypeScript sources", () => {
   assert.equal(manifest.entrypoint, "skill-creator.ts")
   assert.equal(manifest.runtimeEntrypoint, "runtime-entry.ts")
   assert.equal(manifest.sourceHash, hashPluginSources())
-  assert.equal(typeof manifest.builtAt, "string")
-  assert.equal(Number.isNaN(Date.parse(manifest.builtAt)), false)
   assert.ok(statSync(distEntryPath).size > 0)
 })
 
@@ -1018,6 +1017,21 @@ test("rebuilt dist externalizes the SDK packages instead of inlining them", () =
   assert.match(source, /from "@opencode-ai\/plugin"/)
 })
 
+// `yaml` is also a transitive dev dependency, so the workspace would still
+// resolve it after it left `dependencies`, while the published plugin would not load.
+test("every package the bundle imports is declared for installs", () => {
+  const source = readFileSync(distEntryPath, "utf-8")
+  const manifest = JSON.parse(readFileSync(packageJsonPath, "utf-8"))
+  const declared = { ...manifest.dependencies, ...manifest.peerDependencies }
+  const imported = [...source.matchAll(/^import\b[^"]*"([^"]+)"/gm)]
+    .map((match) => match[1])
+    .filter((name) => !isBuiltin(name))
+    .map((name) => name.split("/").slice(0, name.startsWith("@") ? 2 : 1).join("/"))
+
+  assert.ok(imported.includes("yaml"))
+  assert.deepEqual(imported.filter((name) => !(name in declared)), [])
+})
+
 test("build script uses the correct bun external flag form", () => {
   const source = readFileSync(
     fileURLToPath(new URL("../scripts/build.mjs", import.meta.url)),
@@ -1029,6 +1043,7 @@ test("build script uses the correct bun external flag form", () => {
   assert.doesNotMatch(source, /--external:/)
   assert.match(source, /--external=@opencode-ai\/plugin/)
   assert.match(source, /--external=@opencode\/plugin/)
+  assert.match(source, /--external=yaml/)
 })
 
 // ---------------------------------------------------------------------------

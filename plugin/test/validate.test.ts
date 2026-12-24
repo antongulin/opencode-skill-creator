@@ -400,3 +400,98 @@ disable-model-invocation: ture`,
     },
   )
 })
+
+test("disable-model-invocation reads YAML forms the way OpenCode does, with LF and CRLF", () => {
+  const cases: [string, boolean][] = [
+    // Number spellings of 1 and 0.
+    ["1.0", true],
+    ["+1", true],
+    ["01", true],
+    ["0x1", true],
+    ["1e0", true],
+    ["0.0", true],
+    ["-0", true],
+    ["2.0", false],
+    [`"1.0"`, false],
+    // Block scalars and a value on the next line.
+    ["|\n  true", true],
+    ["| # hide it\n  true", true],
+    ["|\n true", true],
+    ["\n  true", true],
+    ["|\n  maybe", false],
+    ["\n  maybe", false],
+  ]
+  for (const [value, valid] of cases) {
+    const frontmatter = `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`
+    for (const run of [withSkill, withCrlfSkill]) {
+      run(frontmatter, (skillPath) => {
+        expect({ value, valid: validateSkill(skillPath).valid }).toEqual({ value, valid })
+      })
+    }
+  }
+})
+
+test("boolean field errors name the value that was read", () => {
+  const cases = [
+    ["disable-model-invocation: |\n  maybe", "'disable-model-invocation': maybe."],
+    ["disable-model-invocation: # hide", "'disable-model-invocation': (empty)."],
+    ["disable-model-invocation: 2", "'disable-model-invocation': 2."],
+    ["metadata:\n  opencode/autoinvoke: maybe", "'metadata.opencode/autoinvoke': maybe."],
+    ["metadata:\n  opencode/autoinvoke:", "'metadata.opencode/autoinvoke': (empty)."],
+  ]
+  for (const [entry, expected] of cases) {
+    withSkill(
+      `name: pdf-reader
+description: Use for PDF files, reading and extracting.
+${entry}`,
+      (skillPath) => expect(validateSkill(skillPath).message).toContain(expected),
+    )
+  }
+})
+
+test("malformed YAML in another field does not change how the boolean is read", () => {
+  for (const [value, valid] of [["true", true], ["maybe", false]] as const) {
+    withSkill(
+      `name: pdf-reader
+description: [PDF] Use for PDF files, reading and extracting.
+disable-model-invocation: ${value}`,
+      (skillPath) => expect({ value, valid: validateSkill(skillPath).valid }).toEqual({ value, valid }),
+    )
+  }
+})
+
+test("a colon in a trailing comment or a quoted value is not an unquoted colon", () => {
+  const entries = [
+    "name: pdf-reader # note: internal\ndescription: Use for PDF files.",
+    "name: pdf-reader\ndescription: Use for PDF files. # note: internal",
+    `name: pdf-reader\ndescription: "Use for: PDF files." # note: internal`,
+    `name: pdf-reader\ndescription: "Use for \\"PDF\\": reading."`,
+    `name: pdf-reader\ndescription: 'It''s for: PDF files.'`,
+    "name: pdf-reader\ndescription: Use for PDF files.\ndisable-model-invocation: true # hide: yes",
+  ]
+  for (const entry of entries) {
+    withSkill(entry, (skillPath) => {
+      expect({ entry, result: validateSkill(skillPath) }).toEqual({
+        entry,
+        result: { valid: true, message: "Skill is valid!" },
+      })
+    })
+  }
+  withSkill("name: pdf-reader\ndescription: Use for: PDF files. # note", (skillPath) => {
+    expect(validateSkill(skillPath).message).toContain("unquoted values containing ': '")
+  })
+})
+
+test("name and description checks read the value without quotes and comment", () => {
+  withSkill(`name: "PDF Reader" # title\ndescription: Use for PDF files.`, (skillPath) => {
+    expect(validateSkill(skillPath).message).toContain("Name 'PDF Reader' should be kebab-case")
+  })
+  withSkill("name: pdf-reader\ndescription: # todo", (skillPath) => {
+    expect(validateSkill(skillPath).message).toBe("Missing 'description' in frontmatter")
+  })
+  withSkill("name: pdf-reader\ndescription: | # note\n  Use for PDF files.", (skillPath) => {
+    expect(validateSkill(skillPath).valid).toBe(true)
+  })
+})

@@ -7,210 +7,28 @@ import { fileURLToPath } from "url";
 import { existsSync as existsSync8, mkdirSync as mkdirSync6, readFileSync as readFileSync8, rmSync as rmSync3, writeFileSync as writeFileSync8 } from "fs";
 
 // lib/validate.ts
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync as readFileSync2 } from "fs";
+import { join as join2 } from "path";
+import { parseDocument } from "yaml";
+
+// lib/utils.ts
+import { readFileSync } from "fs";
 import { join } from "path";
 import { parse } from "yaml";
-var ALLOWED_PROPERTIES = new Set([
-  "name",
-  "description",
-  "license",
-  "allowed-tools",
-  "metadata",
-  "compatibility",
-  "disable-model-invocation"
-]);
-var BOOLEAN_LIKE_VALUES = new Set([
-  "true",
-  "yes",
-  "on",
-  "1",
-  "false",
-  "no",
-  "off",
-  "0"
-]);
-function isQuotedValue(value) {
-  return value.length >= 2 && (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'"));
-}
-function isBlockScalarMarker(value) {
-  return /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value);
-}
 function scalarText(raw) {
-  const quote = raw[0];
-  if (quote === '"' || quote === "'") {
-    const end = raw.indexOf(quote, 1);
-    if (end === -1)
-      return;
-    const after = raw.slice(end + 1);
-    if (after.trim() !== "" && !/^\s+#/.test(after))
-      return;
-    return raw.slice(1, end);
-  }
-  return raw.replace(/\s+#.*$/, "");
-}
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function validateMetadataAutoinvoke(frontmatterText) {
-  let frontmatter;
   try {
-    frontmatter = parse(frontmatterText, {
-      version: "1.1",
-      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
-      logLevel: "silent"
-    });
+    const { value } = parse(`value: ${raw}`, { schema: "failsafe", logLevel: "error" });
+    return typeof value === "string" ? value : undefined;
   } catch {
     return;
   }
-  const key = "opencode/autoinvoke";
-  if (!isRecord(frontmatter) || !isRecord(frontmatter.metadata))
-    return;
-  if (!Object.hasOwn(frontmatter.metadata, key))
-    return;
-  const value = frontmatter.metadata[key];
-  if (typeof value === "boolean" || value === 0 || value === 1 || typeof value === "string" && BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase()))
-    return;
-  return {
-    valid: false,
-    message: "Invalid value for 'metadata.opencode/autoinvoke'. Use true or false (also accepts yes/no, on/off, and 1/0)."
-  };
 }
-function validateSkill(skillPath) {
-  const skillMdPath = join(skillPath, "SKILL.md");
-  if (!existsSync(skillMdPath)) {
-    return { valid: false, message: "SKILL.md not found" };
-  }
-  const content = readFileSync(skillMdPath, "utf-8").replace(/\r\n/g, `
-`);
-  if (!content.startsWith("---")) {
-    return { valid: false, message: "No YAML frontmatter found" };
-  }
-  const match = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!match) {
-    return { valid: false, message: "Invalid frontmatter format" };
-  }
-  const frontmatterText = match[1];
-  const frontmatter = {};
-  const rawValues = {};
-  let currentKey = "";
-  let currentValue = "";
-  let inMultiline = false;
-  const frontmatterLines = frontmatterText.split(`
-`);
-  for (const [index, line] of frontmatterLines.entries()) {
-    if (inMultiline) {
-      if (line.startsWith("  ") || line.startsWith("\t")) {
-        currentValue += " " + line.trim();
-        continue;
-      } else {
-        frontmatter[currentKey] = currentValue.trim();
-        inMultiline = false;
-      }
-    }
-    const kvMatch = line.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
-    if (kvMatch) {
-      currentKey = kvMatch[1];
-      const value = kvMatch[2].trim();
-      rawValues[currentKey] = value;
-      if (value && !isQuotedValue(value) && !isBlockScalarMarker(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
-        return {
-          valid: false,
-          message: `Invalid frontmatter value for '${currentKey}' on line ${index + 2}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${currentKey}: "your text here").`
-        };
-      }
-      if (isBlockScalarMarker(value)) {
-        currentValue = "";
-        inMultiline = true;
-      } else if (currentKey === "metadata" && (value === "" || value === "{}")) {
-        frontmatter[currentKey] = value;
-      } else {
-        frontmatter[currentKey] = value.replace(/^['"]|['"]$/g, "");
-      }
-    } else if (line.match(/^\s+\w+\s*:/)) {
-      if (!frontmatter["metadata"]) {
-        frontmatter["metadata"] = "(map)";
-      }
-    }
-  }
-  if (inMultiline && currentKey) {
-    frontmatter[currentKey] = currentValue.trim();
-  }
-  const unexpectedKeys = Object.keys(frontmatter).filter((k) => !ALLOWED_PROPERTIES.has(k));
-  if (unexpectedKeys.length > 0) {
-    return {
-      valid: false,
-      message: `Unexpected key(s) in SKILL.md frontmatter: ${unexpectedKeys.sort().join(", ")}. Allowed properties are: ${[...ALLOWED_PROPERTIES].sort().join(", ")}`
-    };
-  }
-  if (!frontmatter["name"]) {
-    return { valid: false, message: "Missing 'name' in frontmatter" };
-  }
-  if (!frontmatter["description"]) {
-    return { valid: false, message: "Missing 'description' in frontmatter" };
-  }
-  const name = frontmatter["name"].trim();
-  if (name) {
-    if (!/^[a-z0-9-]+$/.test(name)) {
-      return {
-        valid: false,
-        message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`
-      };
-    }
-    if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
-      return {
-        valid: false,
-        message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`
-      };
-    }
-    if (name.length > 64) {
-      return {
-        valid: false,
-        message: `Name is too long (${name.length} characters). Maximum is 64 characters.`
-      };
-    }
-  }
-  const description = frontmatter["description"].trim();
-  if (description) {
-    if (description.includes("<") || description.includes(">")) {
-      return {
-        valid: false,
-        message: "Description cannot contain angle brackets (< or >)"
-      };
-    }
-    if (description.length > 1024) {
-      return {
-        valid: false,
-        message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`
-      };
-    }
-  }
-  const compatibility = frontmatter["compatibility"];
-  if (compatibility) {
-    if (compatibility.length > 500) {
-      return {
-        valid: false,
-        message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`
-      };
-    }
-  }
-  const rawDisableModelInvocation = rawValues["disable-model-invocation"];
-  if (rawDisableModelInvocation !== undefined) {
-    const text = isBlockScalarMarker(rawDisableModelInvocation) ? frontmatter["disable-model-invocation"] : scalarText(rawDisableModelInvocation);
-    if (text === undefined || !BOOLEAN_LIKE_VALUES.has(text.trim().toLowerCase())) {
-      return {
-        valid: false,
-        message: `Invalid value for 'disable-model-invocation': ${rawDisableModelInvocation || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
-      };
-    }
-  }
-  return validateMetadataAutoinvoke(frontmatterText) ?? { valid: true, message: "Skill is valid!" };
+function scalarTextOrRaw(raw) {
+  return scalarText(raw) ?? raw.replace(/^['"]|['"]$/g, "");
 }
-
-// lib/utils.ts
-import { readFileSync as readFileSync2 } from "fs";
-import { join as join2 } from "path";
-var BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/;
-function parseBlockScalarHeader(header) {
+var BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/;
+function parseBlockScalarHeader(headerWithComment) {
+  const header = headerWithComment.replace(/[ \t]+#.*$/, "");
   const literal = header.startsWith("|");
   const chomp = header.includes("-") ? "strip" : header.includes("+") ? "keep" : "clip";
   const indentMatch = header.match(/[1-9]/);
@@ -293,7 +111,7 @@ function parseBlockScalar(header, lines, startIndex) {
   return { value: joined + suffix, next: index };
 }
 function parseSkillMd(skillPath) {
-  const content = readFileSync2(join2(skillPath, "SKILL.md"), "utf-8");
+  const content = readFileSync(join(skillPath, "SKILL.md"), "utf-8");
   const lines = content.split(`
 `);
   if (lines[0].trim() !== "---") {
@@ -316,7 +134,7 @@ function parseSkillMd(skillPath) {
   while (i < frontmatterLines.length) {
     const line = frontmatterLines[i];
     if (line.startsWith("name:")) {
-      name = line.slice("name:".length).trim().replace(/^['"]|['"]$/g, "");
+      name = scalarTextOrRaw(line.slice("name:".length).trim());
     } else if (line.startsWith("description:")) {
       const value = line.slice("description:".length).trim();
       if (BLOCK_SCALAR_HEADER_RE.test(value)) {
@@ -325,12 +143,197 @@ function parseSkillMd(skillPath) {
         i = parsed.next;
         continue;
       } else {
-        description = value.replace(/^['"]|['"]$/g, "");
+        description = scalarTextOrRaw(value);
       }
     }
     i++;
   }
   return { name, description, fullContent: content };
+}
+
+// lib/validate.ts
+var ALLOWED_PROPERTIES = new Set([
+  "name",
+  "description",
+  "license",
+  "allowed-tools",
+  "metadata",
+  "compatibility",
+  "disable-model-invocation"
+]);
+var BOOLEAN_LIKE_VALUES = new Set([
+  "true",
+  "yes",
+  "on",
+  "1",
+  "false",
+  "no",
+  "off",
+  "0"
+]);
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isBooleanLike(value) {
+  if (typeof value === "string")
+    return BOOLEAN_LIKE_VALUES.has(value.trim().toLowerCase());
+  return typeof value === "boolean" || value === 0 || value === 1;
+}
+function invalidBoolean(field, value) {
+  const text = typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
+  return {
+    valid: false,
+    message: `Invalid value for '${field}': ${text || "(empty)"}. Use true or false. OpenCode reads only true/false, yes/no, on/off and 1/0, and ignores any other value.`
+  };
+}
+function parseFrontmatter(frontmatterText) {
+  try {
+    const doc = parseDocument(frontmatterText, {
+      version: "1.1",
+      customTags: (tags) => tags.filter((tag) => tag.tag !== "tag:yaml.org,2002:bool"),
+      logLevel: "silent"
+    });
+    const data = doc.toJS();
+    if (isRecord(data))
+      return { data, hasErrors: doc.errors.length > 0 };
+  } catch {}
+  return { data: {}, hasErrors: true };
+}
+function validateSkill(skillPath) {
+  const skillMdPath = join2(skillPath, "SKILL.md");
+  if (!existsSync(skillMdPath)) {
+    return { valid: false, message: "SKILL.md not found" };
+  }
+  const content = readFileSync2(skillMdPath, "utf-8").replace(/\r\n/g, `
+`);
+  if (!content.startsWith("---")) {
+    return { valid: false, message: "No YAML frontmatter found" };
+  }
+  const match = content.match(/^---\n([\s\S]*?)\n---/);
+  if (!match) {
+    return { valid: false, message: "Invalid frontmatter format" };
+  }
+  const frontmatterText = match[1];
+  const frontmatter = {};
+  const rawValues = {};
+  let currentKey = "";
+  let currentValue = "";
+  let inMultiline = false;
+  const frontmatterLines = frontmatterText.split(`
+`);
+  for (const [index, line] of frontmatterLines.entries()) {
+    if (inMultiline) {
+      if (line.startsWith("  ") || line.startsWith("\t")) {
+        currentValue += " " + line.trim();
+        continue;
+      } else {
+        frontmatter[currentKey] = currentValue.trim();
+        inMultiline = false;
+      }
+    }
+    const kvMatch = line.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/);
+    if (kvMatch) {
+      currentKey = kvMatch[1];
+      const value = kvMatch[2].trim();
+      rawValues[currentKey] = value;
+      if (scalarText(value) === undefined && !BLOCK_SCALAR_HEADER_RE.test(value) && (/:[ \t]/.test(value) || value.endsWith(":"))) {
+        return {
+          valid: false,
+          message: `Invalid frontmatter value for '${currentKey}' on line ${index + 2}: unquoted values containing ': ' or ending with ':' are invalid YAML and the runtime will drop this skill. Hint: quote the value (e.g. ${currentKey}: "your text here").`
+        };
+      }
+      if (BLOCK_SCALAR_HEADER_RE.test(value)) {
+        currentValue = "";
+        inMultiline = true;
+      } else if (currentKey === "metadata" && (value === "" || value === "{}")) {
+        frontmatter[currentKey] = value;
+      } else {
+        frontmatter[currentKey] = scalarTextOrRaw(value);
+      }
+    } else if (line.match(/^\s+\w+\s*:/)) {
+      if (!frontmatter["metadata"]) {
+        frontmatter["metadata"] = "(map)";
+      }
+    }
+  }
+  if (inMultiline && currentKey) {
+    frontmatter[currentKey] = currentValue.trim();
+  }
+  const unexpectedKeys = Object.keys(frontmatter).filter((k) => !ALLOWED_PROPERTIES.has(k));
+  if (unexpectedKeys.length > 0) {
+    return {
+      valid: false,
+      message: `Unexpected key(s) in SKILL.md frontmatter: ${unexpectedKeys.sort().join(", ")}. Allowed properties are: ${[...ALLOWED_PROPERTIES].sort().join(", ")}`
+    };
+  }
+  if (!frontmatter["name"]) {
+    return { valid: false, message: "Missing 'name' in frontmatter" };
+  }
+  if (!frontmatter["description"]) {
+    return { valid: false, message: "Missing 'description' in frontmatter" };
+  }
+  const name = frontmatter["name"].trim();
+  if (name) {
+    if (!/^[a-z0-9-]+$/.test(name)) {
+      return {
+        valid: false,
+        message: `Name '${name}' should be kebab-case (lowercase letters, digits, and hyphens only)`
+      };
+    }
+    if (name.startsWith("-") || name.endsWith("-") || name.includes("--")) {
+      return {
+        valid: false,
+        message: `Name '${name}' cannot start/end with hyphen or contain consecutive hyphens`
+      };
+    }
+    if (name.length > 64) {
+      return {
+        valid: false,
+        message: `Name is too long (${name.length} characters). Maximum is 64 characters.`
+      };
+    }
+  }
+  const description = frontmatter["description"].trim();
+  if (description) {
+    if (description.includes("<") || description.includes(">")) {
+      return {
+        valid: false,
+        message: "Description cannot contain angle brackets (< or >)"
+      };
+    }
+    if (description.length > 1024) {
+      return {
+        valid: false,
+        message: `Description is too long (${description.length} characters). Maximum is 1024 characters.`
+      };
+    }
+  }
+  const compatibility = frontmatter["compatibility"];
+  if (compatibility) {
+    if (compatibility.length > 500) {
+      return {
+        valid: false,
+        message: `Compatibility is too long (${compatibility.length} characters). Maximum is 500 characters.`
+      };
+    }
+  }
+  const { data, hasErrors } = parseFrontmatter(frontmatterText);
+  const disableKey = "disable-model-invocation";
+  const rawDisable = rawValues[disableKey];
+  if (rawDisable !== undefined) {
+    let value = data[disableKey];
+    if (hasErrors) {
+      value = BLOCK_SCALAR_HEADER_RE.test(rawDisable) ? frontmatter[disableKey] : scalarText(rawDisable) ?? rawDisable;
+    }
+    if (!isBooleanLike(value))
+      return invalidBoolean(disableKey, value);
+  }
+  const autoinvokeKey = "opencode/autoinvoke";
+  const { metadata } = data;
+  if (isRecord(metadata) && Object.hasOwn(metadata, autoinvokeKey) && !isBooleanLike(metadata[autoinvokeKey])) {
+    return invalidBoolean(`metadata.${autoinvokeKey}`, metadata[autoinvokeKey]);
+  }
+  return { valid: true, message: "Skill is valid!" };
 }
 
 // lib/run-eval.ts

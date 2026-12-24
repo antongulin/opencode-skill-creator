@@ -1,16 +1,17 @@
 /**
  * Shared utilities for skill-creator plugin.
  *
- * Reads SKILL.md frontmatter without a YAML library. The reader handles a
- * bounded subset: top-level `name:` and `description:` keys, where the
- * description is either a single-line scalar or a `|`/`>` block scalar with an
- * optional chomping indicator (`+`/`-`) and an optional explicit indentation
- * digit (`1-9`), in either order. It is NOT a general YAML parser — anchors,
- * escapes, flow maps, nested maps and multi-document streams are out of scope.
+ * Reads a bounded subset of SKILL.md frontmatter: top-level `name:` and
+ * `description:` keys, where the description is either a single-line scalar or a
+ * `|`/`>` block scalar with an optional chomping indicator (`+`/`-`) and an
+ * optional explicit indentation digit (`1-9`), in either order. It is NOT a
+ * general YAML parser — anchors, flow maps, nested maps and multi-document
+ * streams are out of scope.
  */
 
 import { readFileSync } from "fs"
 import { join } from "path"
+import { parse } from "yaml"
 
 export interface SkillMeta {
   name: string
@@ -19,11 +20,31 @@ export interface SkillMeta {
 }
 
 /**
- * Block-scalar header grammar, identical to `lib/validate.ts`: indicator
- * (`|` or `>`), then optional explicit indentation (`1-9`) and chomping
- * (`+`/`-`) in either order.
+ * Text of a one-line YAML scalar as a YAML parser reads it: without its quotes
+ * and without a trailing ` # comment`. Returns undefined when the value is not
+ * one valid scalar, for example broken quoting or an unquoted `: `.
  */
-const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/
+export function scalarText(raw: string): string | undefined {
+  try {
+    // Parsed in value position; "failsafe" keeps every scalar a string.
+    const { value } = parse(`value: ${raw}`, { schema: "failsafe", logLevel: "error" })
+    return typeof value === "string" ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** `scalarText`, or the raw value without outer quotes when it is not one valid scalar. */
+export function scalarTextOrRaw(raw: string): string {
+  return scalarText(raw) ?? raw.replace(/^['"]|['"]$/g, "")
+}
+
+/**
+ * Block-scalar header grammar: indicator (`|` or `>`), then optional explicit
+ * indentation (`1-9`) and chomping (`+`/`-`) in either order, then an optional
+ * comment.
+ */
+export const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/
 
 type Chomp = "clip" | "strip" | "keep"
 
@@ -34,7 +55,8 @@ interface BlockScalarHeader {
   indent: number | null
 }
 
-function parseBlockScalarHeader(header: string): BlockScalarHeader {
+function parseBlockScalarHeader(headerWithComment: string): BlockScalarHeader {
+  const header = headerWithComment.replace(/[ \t]+#.*$/, "")
   const literal = header.startsWith("|")
   const chomp: Chomp = header.includes("-")
     ? "strip"
@@ -196,7 +218,7 @@ export function parseSkillMd(skillPath: string): SkillMeta {
     const line = frontmatterLines[i]
 
     if (line.startsWith("name:")) {
-      name = line.slice("name:".length).trim().replace(/^['"]|['"]$/g, "")
+      name = scalarTextOrRaw(line.slice("name:".length).trim())
     } else if (line.startsWith("description:")) {
       const value = line.slice("description:".length).trim()
 
@@ -206,7 +228,7 @@ export function parseSkillMd(skillPath: string): SkillMeta {
         i = parsed.next
         continue
       } else {
-        description = value.replace(/^['"]|['"]$/g, "")
+        description = scalarTextOrRaw(value)
       }
     }
     i++

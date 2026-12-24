@@ -74,7 +74,6 @@ writeFileSync(
       entrypoint: "skill-creator.ts",
       runtimeEntrypoint: runtimeEntry,
       sourceHash: hashPluginSources(),
-      builtAt: new Date().toISOString(),
     },
     null,
     2,

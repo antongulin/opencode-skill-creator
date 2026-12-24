@@ -125,8 +125,13 @@ When the user requests a durable behavior change, record it here or in the relev
   exactly: `-` strips all trailing breaks, default clips to one trailing break
   for a non-empty block, and `+` keeps every trailing break (including a
   blank-only block's blank lines). It is **not** a general YAML parser (no
-  anchors, escapes, flow maps). CRLF is normalized in the description value only;
+  anchors, flow maps). CRLF is normalized in the description value only;
   `fullContent` bytes are unchanged.
+- `scalarText` (`plugin/lib/utils.ts`) is the only reader for quotes and trailing
+  comments in one-line frontmatter values; `parseSkillMd` and `validateSkill` share it.
+  `validateSkill` reads `disable-model-invocation` and `metadata.opencode/autoinvoke` from
+  the parsed YAML and accepts the values OpenCode's `booleanValue` accepts. The `yaml`
+  package only throws on malformed input when `logLevel` is not `"silent"`.
 - Eval results are identified **per eval-set item**, never by query text:
   `runEval` aggregates by item index and returns one result per item in eval-set
   order, so duplicate queries keep their own labels/counts and `runLoop` splits
@@ -188,8 +193,9 @@ distinct ownership boundary.
   (`skill-creator.ts`, `runtime-entry.ts`, `lib/`), the committed `dist/` bundle, the installer
   CLI (`bin/`), the build script (`scripts/build.mjs`), and the test suites. Build with
   `npm run build`; verify with `npm test` and `npm run test:ts`. The bundle must externalize
-  `@opencode-ai/plugin` and `@opencode/plugin` (bun `--external=<name>` form) and never inline
-  `node_modules`.
+  `@opencode-ai/plugin`, `@opencode/plugin` and `yaml` (bun `--external=<name>` form) and never
+  inline `node_modules`. A rebuild without source changes leaves `dist/` unchanged; the release
+  job copies the bumped `package.json` into `dist/`.
 - `opencode-skill-creator/` — the bundled skill (`SKILL.md`, `agents/`, `references/`,
   `templates/`). Copied into `plugin/skill/` and shipped in the package; edit both the source
   skill and the plugin copy when behavior changes.
